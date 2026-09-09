@@ -8,6 +8,8 @@
 #include "TPSCharacter.generated.h"
 
 class UCameraComponent;
+class URPGProgressionComponent;
+class UStaminaComponent;
 class UHealthComponent;
 class UAnimationAsset;
 class UAnimMontage;
@@ -27,6 +29,22 @@ class UNREALTPS_API ATPSCharacter : public ACharacter
 
 public:
 	ATPSCharacter();
+ virtual void PossessedBy(AController* NewController) override;
+ UFUNCTION(BlueprintPure, Category="RPG") URPGProgressionComponent* GetProgression() const;
+ UFUNCTION(BlueprintPure, Category="RPG") UStaminaComponent* GetStamina() const { return StaminaComponent; }
+ void PrepareForStatsMenu();
+ UFUNCTION() void ApplyProgression();
+ void BindProgression();
+ UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="RPG") TObjectPtr<UStaminaComponent> StaminaComponent;
+
+	UFUNCTION(BlueprintPure, Category = "Melee")
+	int32 GetComboStep() const { return bMeleeAttacking && !bHeavyAttack ? ComboIndex + 1 : 0; }
+	UFUNCTION(BlueprintPure, Category = "Melee")
+	float GetChargePercent() const { return bChargingHeavy ? FMath::Clamp(ChargeElapsed / HeavyChargeTime, 0.0f, 1.0f) : 0.0f; }
+	UFUNCTION(BlueprintPure, Category = "Melee")
+	bool IsChargingHeavy() const { return bChargingHeavy; }
+	UFUNCTION(BlueprintPure, Category = "Melee")
+	bool IsHeavyAttacking() const { return bMeleeAttacking && bHeavyAttack; }
 
 	virtual void Tick(float DeltaTime) override;
 	virtual void Jump() override;
@@ -233,6 +251,46 @@ protected:
 	float DamageFlashDuration = 0.2f;
 
 private:
+	void StartHeavyCharge();
+	void StopHeavyCharge();
+	void BeginMeleeAttack(bool bHeavy, int32 Step = 0);
+	void UpdateMelee(float DeltaTime);
+	void TraceMeleeHit();
+	void CancelMelee();
+	void UpdateMeleeMovement();
+
+	UPROPERTY(EditDefaultsOnly, Category = "Melee|Animation")
+	TArray<TObjectPtr<UAnimSequenceBase>> ComboAnimations;
+	UPROPERTY(EditDefaultsOnly, Category = "Melee|Animation")
+	TObjectPtr<UAnimSequenceBase> HeavyAttackAnimation;
+	UPROPERTY(EditDefaultsOnly, Category = "Melee|Animation")
+	TObjectPtr<UAnimSequenceBase> ChargeAnimation;
+	UPROPERTY(EditDefaultsOnly, Category = "Melee", meta = (ClampMin = "0.1"))
+	float HeavyChargeTime = 0.8f;
+	UPROPERTY(EditDefaultsOnly, Category = "Melee")
+	float LightAttackDamage = 25.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Melee")
+	float HeavyAttackDamage = 85.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Melee")
+	float MeleeReach = 180.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Melee")
+	float MeleeRadius = 65.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Melee", meta = (ClampMin = "0.1"))
+	float AttackPlayRate = 1.15f;
+	TSet<TWeakObjectPtr<AActor>> HitActors;
+	float AttackElapsed = 0.0f;
+	float AttackDuration = 0.0f;
+	float ChargeElapsed = 0.0f;
+	int32 ComboIndex = 0;
+	bool bLightHeld = false;
+	bool bHeavyHeld = false;
+	bool bChargingHeavy = false;
+	bool bMeleeAttacking = false;
+	bool bHeavyAttack = false;
+	friend class FAuroraMeleeTest;
+	friend class FRPGPIEVerify;
+	friend class FRPGCombatTest;
+
 	void ConfigureDefaultInput();
 	void UpdateCamera(float DeltaTime);
 	void UpdateRecoil(float DeltaTime);

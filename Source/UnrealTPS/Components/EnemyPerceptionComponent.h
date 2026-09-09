@@ -31,7 +31,7 @@ public:
 	const FVector& GetLastKnownTargetLocation() const { return LastKnownTargetLocation; }
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Perception", meta = (ClampMin = "0.0"))
-	float SightDistance = 2000.0f;
+	float SightDistance = 1000.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Perception", meta = (ClampMin = "0.0", ClampMax = "360.0"))
 	float HorizontalSightAngle = 110.0f;

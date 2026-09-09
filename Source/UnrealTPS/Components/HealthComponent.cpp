@@ -89,6 +89,16 @@ void UHealthComponent::Die(AController* InstigatedBy, AActor* DamageCauser)
 	OnDeath.Broadcast(this, InstigatedBy, DamageCauser);
 }
 
+void UHealthComponent::SetMaxHealth(float NewMaxHealth)
+{
+ if (!FMath::IsFinite(NewMaxHealth)) return;
+ NewMaxHealth = FMath::Max(1.f, NewMaxHealth);
+ const float Previous = CurrentHealth;
+ CurrentHealth = bIsDead ? 0.f : FMath::Clamp(CurrentHealth + NewMaxHealth - MaxHealth, 0.f, NewMaxHealth);
+ MaxHealth = NewMaxHealth;
+ OnHealthChanged.Broadcast(this, CurrentHealth, MaxHealth, CurrentHealth - Previous, nullptr);
+}
+
 float UHealthComponent::GetHealthPercent() const
 {
 	return MaxHealth > 0.0f ? CurrentHealth / MaxHealth : 0.0f;

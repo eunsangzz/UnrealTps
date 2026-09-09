@@ -16,7 +16,7 @@ void UEnemyCombatComponent::ConfigureForEnemyType(EEnemyType EnemyType)
 	{
 		AttackRange = FMath::Max(AttackRange, 1800.0f);
 		AttackCooldown = FMath::Max(AttackCooldown, 1.5f);
-		AttackDamage = FMath::Max(AttackDamage, 10.0f);
+		AttackDamage = FMath::Max(AttackDamage, 8.0f);
 	}
 	else
 	{

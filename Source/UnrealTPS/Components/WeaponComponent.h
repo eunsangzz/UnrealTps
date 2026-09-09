@@ -18,6 +18,8 @@ class UNREALTPS_API UWeaponComponent : public UActorComponent
 
 public:
 	UWeaponComponent();
+	UPROPERTY(EditDefaultsOnly, Category = "Weapon")
+	bool bEquipOnBeginPlay = true;
 
 	virtual void BeginPlay() override;
 

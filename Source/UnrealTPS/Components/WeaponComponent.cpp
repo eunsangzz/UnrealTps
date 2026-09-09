@@ -15,7 +15,10 @@ void UWeaponComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	EquipDefaultWeapon();
+	if (bEquipOnBeginPlay)
+	{
+		EquipDefaultWeapon();
+	}
 }
 
 void UWeaponComponent::StartFire()

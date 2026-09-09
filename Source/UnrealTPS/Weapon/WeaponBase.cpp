@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "WeaponBase.h"
+#include "../RPG/RPGPlayerState.h"
+#include "../RPG/RPGProgressionComponent.h"
 
 #include "Components/StaticMeshComponent.h"
 #include "DrawDebugHelpers.h"
@@ -138,7 +140,10 @@ bool AWeaponBase::Fire()
 			GEngine->AddOnScreenDebugMessage(-1, 1.5f, FColor::Yellow, HitMessage);
 		}
 
-		const float Damage = WeaponData ? WeaponData->Damage : 20.0f;
+		float Damage = WeaponData ? WeaponData->Damage : 20.0f;
+  if (InstigatorController)
+   if (const ARPGPlayerState* State = InstigatorController->GetPlayerState<ARPGPlayerState>())
+    Damage *= State->Progression->GetStat(ERPGStat::Ranged) / 20.f;
 		UGameplayStatics::ApplyDamage(HitActor, Damage, InstigatorController, this, nullptr);
 	}
 

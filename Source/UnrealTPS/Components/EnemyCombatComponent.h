@@ -30,7 +30,7 @@ public:
 	float AttackCooldown = 1.2f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Combat", meta = (ClampMin = "0.0"))
-	float AttackDamage = 15.0f;
+	float AttackDamage = 8.0f;
 
 private:
 	double LastAttackTime = -1000.0;

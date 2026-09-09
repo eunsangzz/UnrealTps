@@ -15,13 +15,13 @@ void UEnemyPerceptionComponent::ConfigureForEnemyType(EEnemyType EnemyType)
 {
 	if (EnemyType == EEnemyType::Ranged)
 	{
-		SightDistance = FMath::Max(SightDistance, 3500.0f);
+		SightDistance = FMath::Max(SightDistance, 1800.0f);
 		HorizontalSightAngle = FMath::Max(HorizontalSightAngle, 130.0f);
 		VerticalSightAngle = FMath::Max(VerticalSightAngle, 130.0f);
 	}
 	else
 	{
-		SightDistance = FMath::Max(SightDistance, 2000.0f);
+		SightDistance = FMath::Max(SightDistance, 1000.0f);
 		HorizontalSightAngle = 110.0f;
 		VerticalSightAngle = 100.0f;
 	}

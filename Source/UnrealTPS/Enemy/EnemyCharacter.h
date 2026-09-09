@@ -71,6 +71,9 @@ public:
 	bool RequestAIMove(const FVector& Destination, float AcceptanceRadius);
 	void MoveDirectlyTo(const FVector& Destination);
 	void PerformAttack();
+ UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="RPG|Rewards", meta=(ClampMin="0")) int32 ExperienceReward = 25;
+ UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="RPG|Rewards", meta=(ClampMin="0")) int32 GoldReward = 10;
+ void GrantDeathRewards(AController* InstigatedBy);
 	void PlayAttackAnimation();
 	bool CanSeeTarget(const AActor* Target) const;
 	bool IsTargetInAttackRange() const;
@@ -120,6 +123,7 @@ protected:
 	float ChaseSpeed = 600.0f;
 
 private:
+	bool bRewardGranted = false;
 	void ConfigureForEnemyType();
 	void DrawDetectionRange() const;
 	void ChangeState(EEnemyState NewState);

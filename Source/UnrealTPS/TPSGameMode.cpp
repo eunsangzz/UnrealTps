@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "TPSGameMode.h"
+#include "RPG/RPGPlayerState.h"
+#include "RPG/RPGPlayerController.h"
 
 #include "Character/TPSCharacter.h"
 #include "Components/HealthComponent.h"
@@ -17,6 +19,8 @@ ATPSGameMode::ATPSGameMode()
 {
 	DefaultPawnClass = ATPSCharacter::StaticClass();
 	HUDClass = ATPSHUD::StaticClass();
+	PlayerStateClass = ARPGPlayerState::StaticClass();
+	PlayerControllerClass = ARPGPlayerController::StaticClass();
 }
 
 void ATPSGameMode::StartPlay()
@@ -145,7 +149,7 @@ void ATPSGameMode::InitializeCombatRound()
 
 	if (RemainingEnemyCount == 0)
 	{
-		ScheduleNextWave();
+		CompleteCurrentWave();
 	}
 }
 
@@ -162,6 +166,10 @@ void ATPSGameMode::HandleEnemyDeath(
 	AController* InstigatedBy,
 	AActor* DamageCauser)
 {
+	// Explicitly settle rewards before wave completion, independent of delegate order.
+	if (HealthComponent)
+		if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(HealthComponent->GetOwner()))
+			Enemy->GrantDeathRewards(InstigatedBy);
 	if (CombatState != ETPSCombatState::Playing)
 	{
 		return;
@@ -170,8 +178,29 @@ void ATPSGameMode::HandleEnemyDeath(
 	RemainingEnemyCount = FMath::Max(0, RemainingEnemyCount - 1);
 	if (RemainingEnemyCount == 0)
 	{
-		ScheduleNextWave();
+		CompleteCurrentWave();
 	}
+}
+
+void ATPSGameMode::CompleteCurrentWave()
+{
+	if (CombatState != ETPSCombatState::Playing)
+	{
+		return;
+	}
+
+	if (HasClearedAllWaves())
+	{
+		FinishCombat(ETPSCombatState::Victory);
+		return;
+	}
+
+	ScheduleNextWave();
+}
+
+bool ATPSGameMode::HasClearedAllWaves() const
+{
+	return CurrentWave >= MaxWave;
 }
 
 void ATPSGameMode::FinishCombat(ETPSCombatState Result)

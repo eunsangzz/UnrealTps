@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "EnemyCharacter.h"
+#include "../RPG/RPGPlayerState.h"
+#include "../RPG/RPGProgressionComponent.h"
 
 #include "AIController.h"
 #include "Animation/AnimInstance.h"
@@ -36,6 +38,7 @@ AEnemyCharacter::AEnemyCharacter()
 	GetCharacterMovement()->BrakingDecelerationWalking = 800.0f;
 
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
+	HealthComponent->MaxHealth = 60.0f;
 	CombatComponent = CreateDefaultSubobject<UEnemyCombatComponent>(TEXT("CombatComponent"));
 	PerceptionComponent = CreateDefaultSubobject<UEnemyPerceptionComponent>(TEXT("PerceptionComponent"));
 	DamageFlashLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("DamageFlashLight"));
@@ -290,6 +293,7 @@ bool AEnemyCharacter::HasLineOfSightToTarget(const AActor* Target) const
 
 void AEnemyCharacter::HandleDeath(UHealthComponent* Component, AController* InstigatedBy, AActor* DamageCauser)
 {
+	GrantDeathRewards(InstigatedBy);
 	ChangeState(EEnemyState::Dead);
 	ClearAITarget();
 	PlayDeathAnimation();
@@ -307,6 +311,18 @@ void AEnemyCharacter::HandleDeath(UHealthComponent* Component, AController* Inst
 	{
 		SetLifeSpan(CorpseLifetime);
 	}
+}
+
+void AEnemyCharacter::GrantDeathRewards(AController* InstigatedBy)
+{
+	if (!HealthComponent || !HealthComponent->IsDead()) return;
+ if (HasAuthority() && !bRewardGranted)
+ {
+  bRewardGranted = true;
+  if (InstigatedBy && InstigatedBy->IsPlayerController())
+   if (ARPGPlayerState* State = InstigatedBy->GetPlayerState<ARPGPlayerState>())
+    State->Progression->GrantRewards(ExperienceReward, GoldReward);
+ }
 }
 
 void AEnemyCharacter::HandleDamaged(UHealthComponent* Component, float DamageAmount, AController* InstigatedBy, AActor* DamageCauser)

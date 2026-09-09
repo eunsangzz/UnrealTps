@@ -35,10 +35,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Combat")
 	int32 GetCurrentWave() const { return CurrentWave; }
 
+	UFUNCTION(BlueprintPure, Category = "Combat")
+	int32 GetMaxWave() const { return MaxWave; }
+
+	UFUNCTION(BlueprintPure, Category = "Combat")
+	bool IsTutorialWave() const { return CurrentWave == 1; }
+
 	UFUNCTION(BlueprintCallable, Category = "Combat")
 	void RestartCombat();
 
 protected:
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|Victory Condition", meta = (ClampMin = "1"))
+	int32 MaxWave = 3;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Enemy Spawning", meta = (ClampMin = "0"))
 	int32 InitialEnemyCount = 2;
 
@@ -60,6 +69,8 @@ private:
 	void StartNextWave();
 	void ScheduleNextWave();
 	void InitializeCombatRound();
+	void CompleteCurrentWave();
+	bool HasClearedAllWaves() const;
 	void FinishCombat(ETPSCombatState Result);
 	bool FindEnemySpawnLocation(const FVector& PlayerLocation, FVector& OutLocation) const;
 

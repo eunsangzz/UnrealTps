@@ -1,6 +1,9 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "TPSCharacter.h"
+#include "../RPG/RPGPlayerState.h"
+#include "../RPG/RPGProgressionComponent.h"
+#include "../Components/StaminaComponent.h"
 
 #include "Camera/CameraComponent.h"
 #include "EnhancedInputComponent.h"
@@ -21,6 +24,8 @@
 #include "InputModifiers.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "TimerManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "../Enemy/EnemyCharacter.h"
 #include "UObject/ConstructorHelpers.h"
 #include "../Components/HealthComponent.h"
 #include "../Components/WeaponComponent.h"
@@ -46,46 +51,29 @@ ATPSCharacter::ATPSCharacter()
 
 	GetCapsuleComponent()->InitCapsuleSize(42.0f, 96.0f);
 
-	static ConstructorHelpers::FObjectFinder<USkeletalMesh> BelicaMesh(
-		TEXT("/Game/ParagonLtBelica/Characters/Heroes/Belica/Meshes/Belica.Belica"));
-	if (BelicaMesh.Succeeded())
-	{
-		GetMesh()->SetSkeletalMesh(BelicaMesh.Object);
-		GetMesh()->SetRelativeLocation(FVector(0.0f, 0.0f, -96.0f));
-		GetMesh()->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
-	}
-
-	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> BelicaIdleAnimation(
-		TEXT("/Game/ParagonLtBelica/Characters/Heroes/Belica/Animations/HeroSelect_Idle.HeroSelect_Idle"));
-	IdleAnimation = BelicaIdleAnimation.Object;
-
-	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> BelicaMoveAnimation(
-		TEXT("/Game/ParagonLtBelica/Characters/Heroes/Belica/Animations/Jog_Fwd.Jog_Fwd"));
-	MoveAnimation = BelicaMoveAnimation.Object;
-
-	static ConstructorHelpers::FObjectFinder<UAnimMontage> BelicaFireMontage(
-		TEXT("/Game/ParagonLtBelica/Characters/Heroes/Belica/Animations/Primary_Fire_Med_Montage.Primary_Fire_Med_Montage"));
-	FireMontage = BelicaFireMontage.Object;
-
-	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> BelicaFireAnimation(
-		TEXT("/Game/ParagonLtBelica/Characters/Heroes/Belica/Animations/Primary_Fire_Med.Primary_Fire_Med"));
-	FireAnimation = BelicaFireAnimation.Object;
-
-	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> BelicaReloadAnimation(
-		TEXT("/Game/ParagonLtBelica/Characters/Heroes/Belica/Animations/Q_Ability.Q_Ability"));
-	ReloadAnimation = BelicaReloadAnimation.Object;
-
-	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> BelicaAimLoop(
-		TEXT("/Game/ParagonLtBelica/Characters/Heroes/Belica/Animations/Rmb_Loop.Rmb_Loop"));
-	AimLoopAnimation = BelicaAimLoop.Object;
-
-	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> BelicaDodgeAnimation(
-		TEXT("/Game/ParagonLtBelica/Characters/Heroes/Belica/Animations/E_Ability.E_Ability"));
-	DodgeAnimation = BelicaDodgeAnimation.Object;
-
-	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> BelicaDeathAnimation(
-		TEXT("/Game/ParagonLtBelica/Characters/Heroes/Belica/Animations/Death_A.Death_A"));
-	DeathAnimation = BelicaDeathAnimation.Object;
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> AuroraMesh(
+		TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Meshes/Aurora.Aurora"));
+	GetMesh()->SetSkeletalMesh(AuroraMesh.Object);
+	GetMesh()->SetRelativeLocation(FVector(0.0f, 0.0f, -96.0f));
+	GetMesh()->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> IdleAnimationAsset(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Idle.Idle"));
+	IdleAnimation = IdleAnimationAsset.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> MoveAnimationAsset(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Jog_Fwd.Jog_Fwd"));
+	MoveAnimation = MoveAnimationAsset.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> DeathAnimationAsset(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Death.Death"));
+	DeathAnimation = DeathAnimationAsset.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> DodgeAnimationAsset(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Ability_RMB_Fwd.Ability_RMB_Fwd"));
+	DodgeAnimation = DodgeAnimationAsset.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> HeavyAttackAnimationAsset(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Primary_Attack_Slow_D.Primary_Attack_Slow_D"));
+	HeavyAttackAnimation = HeavyAttackAnimationAsset.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> ChargeAnimationAsset(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Ability_Q_Targeting.Ability_Q_Targeting"));
+	ChargeAnimation = ChargeAnimationAsset.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> AttackA(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Primary_Attack_A.Primary_Attack_A"));
+	ComboAnimations.Add(AttackA.Object);
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> AttackB(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Primary_Attack_B.Primary_Attack_B"));
+	ComboAnimations.Add(AttackB.Object);
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> AttackC(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Primary_Attack_C.Primary_Attack_C"));
+	ComboAnimations.Add(AttackC.Object);
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
@@ -102,7 +90,9 @@ ATPSCharacter::ATPSCharacter()
 	FollowCamera->FieldOfView = DefaultFOV;
 
 	WeaponComponent = CreateDefaultSubobject<UWeaponComponent>(TEXT("WeaponComponent"));
+	WeaponComponent->bEquipOnBeginPlay = false;
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
+	StaminaComponent = CreateDefaultSubobject<UStaminaComponent>(TEXT("StaminaComponent"));
 	DamageFlashLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("DamageFlashLight"));
 	DamageFlashLight->SetupAttachment(RootComponent);
 	DamageFlashLight->SetRelativeLocation(FVector(0.0f, 0.0f, 60.0f));
@@ -120,10 +110,15 @@ ATPSCharacter::ATPSCharacter()
 void ATPSCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+ const bool bSprintMoving = bIsSprinting && !bMeleeAttacking && !bChargingHeavy && !bIsDodging
+  && GetCharacterMovement()->IsMovingOnGround() && GetVelocity().SizeSquared2D() > 1.f;
+ StaminaComponent->Update(DeltaTime, bSprintMoving, bIsSprinting || bMeleeAttacking || bChargingHeavy || bIsDodging, IsDead());
+ if (bIsSprinting && StaminaComponent->GetCurrent() <= 0.f) StopSprint();
 
 	UpdateCamera(DeltaTime);
 	UpdateRecoil(DeltaTime);
 	UpdateAimOffsets();
+	UpdateMelee(DeltaTime);
 	UpdateLocomotionAnimation();
 
 	if (bIsAiming)
@@ -140,6 +135,7 @@ void ATPSCharacter::Tick(float DeltaTime)
 void ATPSCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	BindProgression();
 
 	RestoreLocomotionAnimation();
 
@@ -155,6 +151,12 @@ void ATPSCharacter::BeginPlay()
 		HealthComponent->OnDeath.AddDynamic(this, &ATPSCharacter::HandleDeath);
 	}
 
+}
+
+void ATPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+
 	if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
 	{
 		if (ULocalPlayer* LocalPlayer = PlayerController->GetLocalPlayer())
@@ -165,11 +167,6 @@ void ATPSCharacter::BeginPlay()
 			}
 		}
 	}
-}
-
-void ATPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
-{
-	Super::SetupPlayerInputComponent(PlayerInputComponent);
 
 	UEnhancedInputComponent* EnhancedInputComponent = CastChecked<UEnhancedInputComponent>(PlayerInputComponent);
 
@@ -181,7 +178,11 @@ void ATPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	EnhancedInputComponent->BindAction(DodgeAction, ETriggerEvent::Started, this, &ATPSCharacter::Dodge);
 	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this, &ATPSCharacter::StartSprint);
 	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &ATPSCharacter::StopSprint);
-	EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Started, this, &ATPSCharacter::HandleAimClick);
+	EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Started, this, &ATPSCharacter::StartHeavyCharge);
+	EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Completed, this, &ATPSCharacter::StopHeavyCharge);
+	EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Canceled, this, &ATPSCharacter::StopHeavyCharge);
+	EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Canceled, this, &ATPSCharacter::StopFire);
+	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Canceled, this, &ATPSCharacter::StopSprint);
 	EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &ATPSCharacter::StartFire);
 	EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Completed, this, &ATPSCharacter::StopFire);
 	EnhancedInputComponent->BindAction(FireModeAction, ETriggerEvent::Started, this, &ATPSCharacter::ToggleFireMode);
@@ -206,7 +207,7 @@ void ATPSCharacter::Move(const FInputActionValue& Value)
 
 	CachedMoveDirection = (ForwardDirection * MovementVector.Y + RightDirection * MovementVector.X).GetSafeNormal();
 
-	if (bIsDodging)
+	if (bIsDodging || bMeleeAttacking)
 	{
 		return;
 	}
@@ -242,6 +243,7 @@ void ATPSCharacter::Dodge()
 		return;
 	}
 
+	if (!StaminaComponent->Spend(StaminaComponent->DodgeCost)) return;
 	FVector DodgeDirection = CachedMoveDirection;
 	if (DodgeDirection.IsNearlyZero())
 	{
@@ -250,6 +252,7 @@ void ATPSCharacter::Dodge()
 	DodgeDirection.Z = 0.0f;
 	DodgeDirection.Normalize();
 
+	CancelMelee();
 	bIsDodging = true;
 	bCanDodge = false;
 	GetWorldTimerManager().ClearTimer(AimClickTimerHandle);
@@ -260,33 +263,16 @@ void ATPSCharacter::Dodge()
 	Movement->StopMovementImmediately();
 	Movement->GroundFriction = 0.0f;
 	Movement->BrakingDecelerationWalking = 0.0f;
-	LaunchCharacter(DodgeDirection * DodgeSpeed, true, false);
+	Movement->Velocity = DodgeDirection * DodgeSpeed;
+	Movement->bOrientRotationToMovement = false;
 
 	if (HealthComponent)
 	{
 		HealthComponent->SetInvulnerable(true);
 	}
 
-	bool bPlayedDodgeAnimation = false;
-	if (UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance())
-	{
-		if (DodgeAnimation && !GetMesh()->GetSingleNodeInstance())
-		{
-			AnimInstance->StopAllMontages(0.1f);
-			AnimInstance->PlaySlotAnimationAsDynamicMontage(
-				DodgeAnimation,
-				TEXT("DefaultSlot"),
-				0.05f,
-				0.1f,
-				DodgeAnimationPlayRate);
-			bPlayedDodgeAnimation = true;
-		}
-	}
-
-	if (!bPlayedDodgeAnimation)
-	{
-		PlayCharacterAnimation(DodgeAnimation, true, DodgeAnimationPlayRate);
-	}
+	// The first 0.6 seconds contain the flip; the source clip has a long recovery tail.
+	PlayCharacterAnimation(DodgeAnimation, false, DodgeAnimationPlayRate);
 
 	GetWorldTimerManager().SetTimer(
 		DodgeTimerHandle,
@@ -304,27 +290,15 @@ void ATPSCharacter::Dodge()
 
 void ATPSCharacter::StartSprint()
 {
-	if (!bCombatActive || IsDead())
-	{
-		return;
-	}
-
+	if (!bCombatActive || IsDead() || StaminaComponent->GetCurrent() <= 0.f) return;
 	bIsSprinting = true;
-
-	if (!bIsAiming && !bIsDodging)
-	{
-		GetCharacterMovement()->MaxWalkSpeed = SprintSpeed;
-	}
+	UpdateMeleeMovement();
 }
 
 void ATPSCharacter::StopSprint()
 {
 	bIsSprinting = false;
-
-	if (!bIsDodging)
-	{
-		GetCharacterMovement()->MaxWalkSpeed = bIsAiming ? AimWalkSpeed : WalkSpeed;
-	}
+	UpdateMeleeMovement();
 }
 
 void ATPSCharacter::HandleAimClick()
@@ -376,18 +350,153 @@ void ATPSCharacter::ResolveSingleAimClick()
 
 void ATPSCharacter::StartFire()
 {
-	if (bCombatActive && !IsDead() && WeaponComponent)
+	if (!bCombatActive || IsDead() || bIsDodging) return;
+	bLightHeld = true;
+	if (!bMeleeAttacking && !bChargingHeavy && !bHeavyHeld && GetCharacterMovement()->IsMovingOnGround())
 	{
-		WeaponComponent->StartFire();
+		BeginMeleeAttack(false);
 	}
 }
 
 void ATPSCharacter::StopFire()
 {
-	if (WeaponComponent)
+	bLightHeld = false;
+	if (WeaponComponent) WeaponComponent->StopFire();
+}
+
+void ATPSCharacter::StartHeavyCharge()
+{
+	if (!bCombatActive || IsDead() || bIsDodging || bHeavyHeld || !GetCharacterMovement()->IsMovingOnGround() || !StaminaComponent->CanSpend(StaminaComponent->HeavyCost)) return;
+	bHeavyHeld = true;
+	if (bMeleeAttacking || !GetCharacterMovement()->IsMovingOnGround()) return;
+	bChargingHeavy = true;
+	ChargeElapsed = 0.0f;
+	if (Controller) SetActorRotation(FRotator(0.0f, Controller->GetControlRotation().Yaw, 0.0f));
+	GetWorldTimerManager().ClearTimer(AnimationTimerHandle);
+	bPlayingActionAnimation = true;
+	GetMesh()->PlayAnimation(ChargeAnimation, true);
+	UpdateMeleeMovement();
+}
+
+void ATPSCharacter::StopHeavyCharge()
+{
+	bHeavyHeld = false;
+	if (!bChargingHeavy) return;
+	bChargingHeavy = false;
+	ChargeElapsed = 0.0f;
+	RestoreLocomotionAnimation();
+	UpdateMeleeMovement();
+}
+
+void ATPSCharacter::BeginMeleeAttack(bool bHeavy, int32 Step)
+{
+	if (!bCombatActive || IsDead() || bIsDodging) return;
+	UAnimSequenceBase* Animation = bHeavy ? HeavyAttackAnimation.Get()
+		: (ComboAnimations.IsValidIndex(Step) ? ComboAnimations[Step].Get() : nullptr);
+	if (!Animation) return;
+	if (bHeavy && !StaminaComponent->Spend(StaminaComponent->HeavyCost)) { StopHeavyCharge(); return; }
+	bChargingHeavy = false;
+	bMeleeAttacking = true;
+	bHeavyAttack = bHeavy;
+	ComboIndex = Step;
+	AttackElapsed = 0.0f;
+	AttackDuration = Animation->GetPlayLength() / FMath::Max(0.1f, AttackPlayRate);
+	HitActors.Reset();
+	if (Controller) SetActorRotation(FRotator(0.0f, Controller->GetControlRotation().Yaw, 0.0f));
+	GetCharacterMovement()->StopMovementImmediately();
+	PlayCharacterAnimation(Animation, false, AttackPlayRate);
+	UpdateMeleeMovement();
+}
+
+void ATPSCharacter::UpdateMelee(float DeltaTime)
+{
+	if (!bCombatActive || IsDead() || bIsDodging) return;
+	if (bChargingHeavy)
 	{
-		WeaponComponent->StopFire();
+		ChargeElapsed += DeltaTime;
+		if (ChargeElapsed >= HeavyChargeTime) BeginMeleeAttack(true);
+		return;
 	}
+	if (bMeleeAttacking)
+	{
+		const float PreviousElapsed = AttackElapsed;
+		AttackElapsed += DeltaTime;
+		// Intersect the animation's contact window, including frames that skip over it.
+		if (AttackElapsed >= AttackDuration * 0.25f && PreviousElapsed <= AttackDuration * 0.65f)
+		{
+			TraceMeleeHit();
+		}
+		// Damage can synchronously end combat (the final enemy in a wave).
+		if (!bCombatActive || IsDead() || !bMeleeAttacking) return;
+		if (AttackElapsed < AttackDuration) return;
+		const int32 NextStep = bHeavyAttack ? 0 : (ComboIndex + 1) % 3;
+		bMeleeAttacking = false;
+		if (bHeavyHeld && !bHeavyAttack)
+		{
+			bHeavyHeld = false;
+			StartHeavyCharge();
+			return;
+		}
+		if (bLightHeld && !bHeavyHeld)
+		{
+			BeginMeleeAttack(false, NextStep);
+			return;
+		}
+		RestoreLocomotionAnimation();
+		UpdateMeleeMovement();
+	}
+	else if (bLightHeld && !bHeavyHeld && GetCharacterMovement()->IsMovingOnGround())
+	{
+		BeginMeleeAttack(false);
+	}
+}
+
+void ATPSCharacter::TraceMeleeHit()
+{
+	const FVector Start = GetActorLocation();
+	const FVector End = Start + GetActorForwardVector() * (MeleeReach - MeleeRadius);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(AuroraMelee), false, this);
+	TArray<FHitResult> Hits;
+	GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeSphere(MeleeRadius), Params);
+	for (const FHitResult& Hit : Hits)
+	{
+		AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(Hit.GetActor());
+		if (!Enemy || HitActors.Contains(Enemy)) continue;
+		const FVector ToEnemy = Enemy->GetActorLocation() - Start;
+		if (FVector::DotProduct(GetActorForwardVector(), ToEnemy.GetSafeNormal2D()) < 0.15f) continue;
+		FHitResult Obstruction;
+		if (GetWorld()->LineTraceSingleByChannel(Obstruction, Start, Enemy->GetActorLocation(), ECC_Visibility, Params)
+			&& Obstruction.GetActor() != Enemy) continue;
+		HitActors.Add(Enemy);
+		const float Attack = GetProgression() ? GetProgression()->GetStat(ERPGStat::Melee) : LightAttackDamage;
+        const float Damage = Attack * (bHeavyAttack ? 3.4f : (ComboIndex == 2 ? 1.4f : 1.0f));
+		UGameplayStatics::ApplyDamage(Enemy, Damage, Controller, this, UDamageType::StaticClass());
+		if (!bCombatActive || IsDead()) return;
+	}
+}
+
+void ATPSCharacter::UpdateMeleeMovement()
+{
+	if (IsDead() || !bCombatActive || bIsDodging) return;
+	GetCharacterMovement()->bOrientRotationToMovement = !bMeleeAttacking && !bChargingHeavy;
+	GetCharacterMovement()->MaxWalkSpeed = bMeleeAttacking ? 0.0f
+		: (bChargingHeavy ? WalkSpeed * 0.35f : (bIsSprinting ? SprintSpeed : WalkSpeed));
+}
+
+void ATPSCharacter::CancelMelee()
+{
+	bLightHeld = false;
+	bHeavyHeld = false;
+	bChargingHeavy = false;
+	bMeleeAttacking = false;
+	bHeavyAttack = false;
+	ChargeElapsed = 0.0f;
+	ComboIndex = 0;
+	HitActors.Reset();
+	GetWorldTimerManager().ClearTimer(AnimationTimerHandle);
+	RestoreLocomotionAnimation();
+	UpdateMeleeMovement();
 }
 
 void ATPSCharacter::ToggleFireMode()
@@ -444,6 +553,7 @@ void ATPSCharacter::HandleDeath(
 	AController* InstigatedBy,
 	AActor* DamageCauser)
 {
+	CancelMelee();
 	GetWorldTimerManager().ClearTimer(DodgeTimerHandle);
 	GetWorldTimerManager().ClearTimer(DodgeCooldownTimerHandle);
 	GetWorldTimerManager().ClearTimer(AimClickTimerHandle);
@@ -519,6 +629,8 @@ bool ATPSCharacter::IsDead() const
 
 void ATPSCharacter::HandleCombatEnded()
 {
+	CancelMelee();
+	if (HealthComponent) HealthComponent->SetInvulnerable(false);
 	GetWorldTimerManager().ClearTimer(DodgeTimerHandle);
 	GetWorldTimerManager().ClearTimer(DodgeCooldownTimerHandle);
 	GetWorldTimerManager().ClearTimer(AimClickTimerHandle);
@@ -650,8 +762,6 @@ void ATPSCharacter::ConfigureDefaultInput()
 	DefaultMappingContext->MapKey(SprintAction, EKeys::LeftShift);
 	DefaultMappingContext->MapKey(AimAction, EKeys::RightMouseButton);
 	DefaultMappingContext->MapKey(FireAction, EKeys::LeftMouseButton);
-	DefaultMappingContext->MapKey(FireModeAction, EKeys::B);
-	DefaultMappingContext->MapKey(ReloadAction, EKeys::R);
 	DefaultMappingContext->MapKey(RestartAction, EKeys::Enter);
 }
 
@@ -829,7 +939,7 @@ void ATPSCharacter::PlayCharacterAnimation(UAnimationAsset* Animation, bool bRes
 			AnimationTimerHandle,
 			this,
 			&ATPSCharacter::RestoreLocomotionAnimation,
-			FMath::Max(0.1f, Animation->GetPlayLength()),
+			FMath::Max(0.1f, Animation->GetPlayLength() / FMath::Max(0.1f, PlayRate)),
 			false);
 	}
 }
@@ -859,6 +969,7 @@ void ATPSCharacter::UpdateLocomotionAnimation()
 	{
 		if (SingleNodeInstance->GetAnimationAsset() == DesiredAnimation)
 		{
+			SingleNodeInstance->SetPlayRate(DesiredAnimation == MoveAnimation ? FMath::Clamp(GetVelocity().Size2D() / WalkSpeed, 0.7f, 1.8f) : 1.0f);
 			return;
 		}
 	}
@@ -898,12 +1009,14 @@ void ATPSCharacter::ApplyAimingState()
 void ATPSCharacter::EndDodge()
 {
 	bIsDodging = false;
+	RestoreLocomotionAnimation();
 
 	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
 	{
 		Movement->GroundFriction = DefaultGroundFriction;
 		Movement->BrakingDecelerationWalking = DefaultBrakingDeceleration;
-		Movement->Velocity *= 0.25f;
+		Movement->StopMovementImmediately();
+		Movement->bOrientRotationToMovement = true;
 		Movement->MaxWalkSpeed = bIsSprinting ? SprintSpeed : WalkSpeed;
 	}
 
@@ -961,4 +1074,45 @@ void ATPSCharacter::ApplyAimAnimation()
 		AnimInstance->Montage_Stop(0.2f, ActiveAimMontage);
 		ActiveAimMontage = nullptr;
 	}
+}
+
+URPGProgressionComponent* ATPSCharacter::GetProgression() const
+{
+ const ARPGPlayerState* State = GetPlayerState<ARPGPlayerState>();
+ return State ? State->Progression.Get() : nullptr;
+}
+void ATPSCharacter::PossessedBy(AController* NewController)
+{
+ Super::PossessedBy(NewController);
+ BindProgression();
+}
+void ATPSCharacter::BindProgression()
+{
+ if (URPGProgressionComponent* Progression = GetProgression())
+ {
+  Progression->OnProgressionChanged.AddUniqueDynamic(this, &ATPSCharacter::ApplyProgression);
+  ApplyProgression();
+ }
+}
+void ATPSCharacter::ApplyProgression()
+{
+ if (URPGProgressionComponent* Progression = GetProgression())
+ {
+  HealthComponent->SetMaxHealth(Progression->GetStat(ERPGStat::Health));
+  StaminaComponent->SetMaximum(Progression->GetStat(ERPGStat::Stamina), IsDead());
+ }
+}
+void ATPSCharacter::PrepareForStatsMenu()
+{
+ StopFire();
+ StopSprint();
+ StopHeavyCharge();
+ CancelMelee();
+ StopJumping();
+ if (bIsDodging) { GetWorldTimerManager().ClearTimer(DodgeTimerHandle); EndDodge(); }
+ GetWorldTimerManager().ClearTimer(AimClickTimerHandle);
+ SetAiming(false);
+ CachedMoveDirection = FVector::ZeroVector;
+ ConsumeMovementInputVector();
+ GetCharacterMovement()->StopMovementImmediately();
 }

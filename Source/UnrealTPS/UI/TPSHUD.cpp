@@ -1,6 +1,10 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "TPSHUD.h"
+#include "../RPG/RPGProgressionComponent.h"
+#include "../RPG/RPGSaveSubsystem.h"
+#include "../Components/StaminaComponent.h"
+#include "Engine/GameInstance.h"
 
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
@@ -21,8 +25,6 @@ void ATPSHUD::DrawHUD()
 		return;
 	}
 
-	const FVector2D Center(Canvas->ClipX * 0.5f, Canvas->ClipY * 0.5f);
-	const FLinearColor DrawColor = CrosshairColor;
 	const float UIScale = FMath::Clamp(Canvas->ClipY / 1080.0f, 0.7f, 1.5f);
 
 	const float DamageFlashAlpha = TPSCharacter->GetDamageFlashAlpha();
@@ -36,38 +38,32 @@ void ATPSHUD::DrawHUD()
 		Canvas->DrawItem(DamageOverlay);
 	}
 
-	FCanvasLineItem LeftLine(
-		FVector2D(Center.X - CrosshairGap - CrosshairHalfSize, Center.Y),
-		FVector2D(Center.X - CrosshairGap, Center.Y));
-	LeftLine.SetColor(DrawColor);
-	LeftLine.LineThickness = CrosshairThickness;
-
-	FCanvasLineItem RightLine(
-		FVector2D(Center.X + CrosshairGap, Center.Y),
-		FVector2D(Center.X + CrosshairGap + CrosshairHalfSize, Center.Y));
-	RightLine.SetColor(DrawColor);
-	RightLine.LineThickness = CrosshairThickness;
-
-	FCanvasLineItem TopLine(
-		FVector2D(Center.X, Center.Y - CrosshairGap - CrosshairHalfSize),
-		FVector2D(Center.X, Center.Y - CrosshairGap));
-	TopLine.SetColor(DrawColor);
-	TopLine.LineThickness = CrosshairThickness;
-
-	FCanvasLineItem BottomLine(
-		FVector2D(Center.X, Center.Y + CrosshairGap),
-		FVector2D(Center.X, Center.Y + CrosshairGap + CrosshairHalfSize));
-	BottomLine.SetColor(DrawColor);
-	BottomLine.LineThickness = CrosshairThickness;
-
-	Canvas->DrawItem(LeftLine);
-	Canvas->DrawItem(RightLine);
-	Canvas->DrawItem(TopLine);
-	Canvas->DrawItem(BottomLine);
-
 	DrawPlayerStatus(TPSCharacter, UIScale);
 	DrawWeaponStatus(TPSCharacter, UIScale);
 	DrawRemainingEnemies(UIScale);
+ if (GEngine)
+ {
+  const FVector2D Origin(28.f * UIScale, 32.f * UIScale);
+  DrawPanel(Origin, FVector2D(330, 160) * UIScale, FLinearColor(0.015f, 0.02f, 0.025f, 0.85f));
+  if (const URPGProgressionComponent* Progression = TPSCharacter->GetProgression())
+  {
+   const FRPGProfile P = Progression->GetProfile();
+   const int32 Required = Progression->GetRequiredExperience();
+   DrawLabel(FString::Printf(TEXT("LEVEL %d    GOLD %lld"), P.Level, P.Gold), Origin + FVector2D(12, 8) * UIScale, GEngine->GetMediumFont(), AccentColor, UIScale);
+   DrawLabel(Required > 0 ? FString::Printf(TEXT("XP %d / %d"), P.Experience, Required) : TEXT("MAX LEVEL"), Origin + FVector2D(12, 40) * UIScale, GEngine->GetSmallFont(), FLinearColor::White, UIScale);
+   DrawPanel(Origin + FVector2D(12, 64) * UIScale, FVector2D(306, 7) * UIScale, FLinearColor(0.1f, 0.1f, 0.15f));
+   const float Percent = Required > 0 ? float(P.Experience) / Required : 1.f;
+   DrawPanel(Origin + FVector2D(12, 64) * UIScale, FVector2D(306 * Percent, 7) * UIScale, AccentColor);
+   DrawLabel(FString::Printf(TEXT("POINTS %d   SKILL POINTS %d   [C]"), P.StatPoints, P.SkillPoints), Origin + FVector2D(12, 80) * UIScale, GEngine->GetSmallFont(), FLinearColor::White, UIScale);
+  }
+  const UStaminaComponent* Stamina = TPSCharacter->GetStamina();
+  DrawLabel(FString::Printf(TEXT("STAMINA %.0f / %.0f"), Stamina->GetCurrent(), Stamina->GetMaximum()), Origin + FVector2D(12, 106) * UIScale, GEngine->GetSmallFont(), FLinearColor::Green, UIScale);
+  DrawPanel(Origin + FVector2D(12, 137) * UIScale, FVector2D(306, 7) * UIScale, FLinearColor(0.1f, 0.15f, 0.1f));
+  DrawPanel(Origin + FVector2D(12, 137) * UIScale, FVector2D(306 * Stamina->GetCurrent() / Stamina->GetMaximum(), 7) * UIScale, FLinearColor(0.2f, 0.8f, 0.4f));
+  if (const UGameInstance* GI = GetWorld()->GetGameInstance())
+   if (const URPGSaveSubsystem* Save = GI->GetSubsystem<URPGSaveSubsystem>())
+    if (!Save->GetLastError().IsEmpty()) DrawLabel(Save->GetLastError(), FVector2D(28, 210) * UIScale, GEngine->GetSmallFont(), FLinearColor::Red, UIScale);
+ }
 
 	const ATPSGameMode* GameMode = GetWorld()->GetAuthGameMode<ATPSGameMode>();
 	if (GameMode && GameMode->GetCombatState() == ETPSCombatState::Preparing && GameMode->GetCurrentWave() > 0)
@@ -118,33 +114,19 @@ void ATPSHUD::DrawPlayerStatus(const ATPSCharacter* Character, float Scale)
 
 void ATPSHUD::DrawWeaponStatus(const ATPSCharacter* Character, float Scale)
 {
-	const UWeaponComponent* WeaponComponent = Character->GetWeaponComponent();
-	const AWeaponBase* Weapon = WeaponComponent ? WeaponComponent->CurrentWeapon : nullptr;
-	if (!Weapon || !GEngine)
-	{
-		return;
-	}
-
-	const FVector2D Size(285.0f, 112.0f);
-	const FVector2D ScaledSize = Size * Scale;
-	const FVector2D Position(Canvas->ClipX - ScaledSize.X - 42.0f * Scale, Canvas->ClipY - ScaledSize.Y - 42.0f * Scale);
-	DrawPanel(Position, ScaledSize, FLinearColor(0.015f, 0.02f, 0.025f, 0.84f));
-
-	const FString FireMode = WeaponComponent->IsAutomaticFireMode() ? TEXT("AUTO") : TEXT("SINGLE");
-	DrawLabel(FireMode, Position + FVector2D(18.0f, 14.0f) * Scale, GEngine->GetSmallFont(), AccentColor, Scale);
-	DrawLabel(
-		FString::Printf(TEXT("%02d"), Weapon->CurrentAmmo),
-		Position + FVector2D(18.0f, 39.0f) * Scale,
-		GEngine->GetLargeFont(),
-		FLinearColor::White,
-		Scale * 1.25f);
-	DrawLabel(
-		FString::Printf(TEXT("/ %03d"), Weapon->ReserveAmmo),
-		Position + FVector2D(112.0f, 65.0f) * Scale,
-		GEngine->GetMediumFont(),
-		FLinearColor(0.7f, 0.72f, 0.72f, 1.0f),
-		Scale);
-	DrawLabel(TEXT("B  FIRE MODE"), Position + FVector2D(174.0f, 17.0f) * Scale, GEngine->GetTinyFont(), FLinearColor::Gray, Scale);
+	if (!GEngine) return;
+	const FVector2D Size(320.0f, 142.0f);
+	const FVector2D Position(Canvas->ClipX - (Size.X + 42.0f) * Scale, Canvas->ClipY - (Size.Y + 42.0f) * Scale);
+	DrawPanel(Position, Size * Scale, FLinearColor(0.015f, 0.02f, 0.025f, 0.84f));
+	const FString Status = Character->IsChargingHeavy() ? TEXT("CHARGING")
+		: (Character->IsHeavyAttacking() ? TEXT("HEAVY ATTACK")
+		: (Character->GetComboStep() > 0 ? FString::Printf(TEXT("COMBO %d / 3"), Character->GetComboStep()) : TEXT("AURORA")));
+	DrawLabel(Status, Position + FVector2D(16.0f, 10.0f) * Scale, GEngine->GetMediumFont(), AccentColor, Scale);
+	DrawPanel(Position + FVector2D(16.0f, 40.0f) * Scale, FVector2D(288.0f, 6.0f) * Scale, FLinearColor(0.12f, 0.15f, 0.2f));
+	DrawPanel(Position + FVector2D(16.0f, 40.0f) * Scale, FVector2D(288.0f * Character->GetChargePercent(), 6.0f) * Scale, AccentColor);
+	DrawLabel(TEXT("HOLD LMB  3-HIT COMBO"), Position + FVector2D(16.0f, 57.0f) * Scale, GEngine->GetSmallFont(), FLinearColor::White, Scale);
+	DrawLabel(TEXT("HOLD RMB  CHARGED ATTACK"), Position + FVector2D(16.0f, 82.0f) * Scale, GEngine->GetSmallFont(), FLinearColor::White, Scale);
+	DrawLabel(TEXT("SPACE  ROLL    SHIFT  SPRINT"), Position + FVector2D(16.0f, 110.0f) * Scale, GEngine->GetSmallFont(), FLinearColor::Gray, Scale);
 }
 
 void ATPSHUD::DrawRemainingEnemies(float Scale)
@@ -157,12 +139,16 @@ void ATPSHUD::DrawRemainingEnemies(float Scale)
 	const ATPSGameMode* GameMode = GetWorld()->GetAuthGameMode<ATPSGameMode>();
 	const int32 RemainingEnemies = GameMode ? GameMode->GetRemainingEnemyCount() : 0;
 	const int32 CurrentWave = GameMode ? GameMode->GetCurrentWave() : 0;
+	const int32 MaxWave = GameMode ? GameMode->GetMaxWave() : 0;
+	const FString WaveLabel = GameMode && GameMode->IsTutorialWave()
+		? FString::Printf(TEXT("TUTORIAL  WAVE %d/%d"), CurrentWave, MaxWave)
+		: FString::Printf(TEXT("WAVE %d/%d  ENEMIES ALIVE"), CurrentWave, MaxWave);
 
-	const FVector2D Size(200.0f, 72.0f);
+	const FVector2D Size(240.0f, 72.0f);
 	const FVector2D Position(Canvas->ClipX - Size.X * Scale - 42.0f * Scale, 38.0f * Scale);
 	DrawPanel(Position, Size * Scale, FLinearColor(0.015f, 0.02f, 0.025f, 0.8f));
 	DrawLabel(
-		FString::Printf(TEXT("WAVE %d  ENEMIES ALIVE"), CurrentWave),
+		WaveLabel,
 		Position + FVector2D(16.0f, 10.0f) * Scale,
 		GEngine->GetTinyFont(),
 		AccentColor,
