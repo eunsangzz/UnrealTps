@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "RPGEquipmentData.h"
 #include "RPGGrowthData.generated.h"
 
 UENUM(BlueprintType)
@@ -17,6 +18,13 @@ struct FRPGProfile
 	UPROPERTY(SaveGame, BlueprintReadOnly) int32 SkillPoints = 0;
 	UPROPERTY(SaveGame, BlueprintReadOnly) int64 Gold = 0;
 	UPROPERTY(SaveGame, BlueprintReadOnly) TArray<int32> Investments = {0, 0, 0, 0};
+	UPROPERTY(SaveGame, BlueprintReadOnly) TArray<int32> SkillRanks = {0, 0};
+	UPROPERTY(SaveGame, BlueprintReadOnly) TArray<FRPGEquipmentInstance> Equipment;
+	UPROPERTY(SaveGame, BlueprintReadOnly) TArray<int32> Materials = {0, 0, 0};
+	UPROPERTY(SaveGame, BlueprintReadOnly) int32 Herbs = 0;
+	// 0: not accepted, 1: collecting, 2: reward claimed.
+	UPROPERTY(SaveGame, BlueprintReadOnly) int32 HerbQuestState = 0;
+	UPROPERTY(SaveGame, BlueprintReadOnly) bool bRuinsGuardianDefeated = false;
 };
 
 USTRUCT(BlueprintType)

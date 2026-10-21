@@ -24,18 +24,37 @@ void URPGSaveSubsystem::ReportError(const FString& Message)
 void URPGSaveSubsystem::LoadInto(URPGProgressionComponent* Progression)
 {
 	if (!Progression) return;
+	bool bMigrate = false;
 	if (!bLoaded)
 	{
 		bLoaded = true;
 		if (UGameplayStatics::DoesSaveGameExist(SlotName, 0))
 		{
 			URPGSaveGame* Saved = Cast<URPGSaveGame>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
-			if (!Saved || Saved->Version != 1 || !Progression->GetGrowthData()->IsValidProfile(Saved->Profile))
+			if (Saved && Saved->Version == 1) Saved->Profile.SkillRanks = {0, 0};
+			if (Saved && (Saved->Version == 1 || Saved->Version == 2)) { Saved->Profile.Equipment.Empty(); Saved->Profile.Materials = {0, 0, 0}; }
+			if (!Saved || (Saved->Version != 1 && Saved->Version != 2 && Saved->Version != 3) || !Progression->GetGrowthData()->IsValidProfile(Saved->Profile))
 			{
 				bWriteBlocked = true;
 				ReportError(TEXT("Profile is damaged or incompatible. Original save preserved; autosave disabled."));
 			}
-			else CachedProfile = Saved->Profile;
+			else
+			{
+				CachedProfile = Saved->Profile;
+				if (Saved->Version < 3)
+				{
+					const FString BackupSlot = SlotName + FString::Printf(TEXT("_v%d_backup"), Saved->Version);
+					TArray<uint8> OriginalBytes;
+					if (!UGameplayStatics::DoesSaveGameExist(BackupSlot, 0)
+						&& (!UGameplayStatics::LoadDataFromSlot(OriginalBytes, SlotName, 0)
+							|| !UGameplayStatics::SaveDataToSlot(OriginalBytes, BackupSlot, 0)))
+					{
+						bWriteBlocked = true;
+						ReportError(TEXT("Could not back up legacy profile. Original save preserved; autosave disabled."));
+					}
+					else bMigrate = true;
+				}
+			}
 		}
 	}
 	if (!Progression->RestoreProfile(CachedProfile))
@@ -43,6 +62,7 @@ void URPGSaveSubsystem::LoadInto(URPGProgressionComponent* Progression)
 		bWriteBlocked = true;
 		ReportError(TEXT("Profile does not match growth settings. Autosave disabled."));
 	}
+	else if (bMigrate) SaveProfile(CachedProfile);
 }
 
 bool URPGSaveSubsystem::SaveProfile(const FRPGProfile& Profile)

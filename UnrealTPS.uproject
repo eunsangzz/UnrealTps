@@ -1,6 +1,6 @@
 {
   "FileVersion": 3,
-  "EngineAssociation": "5.5",
+  "EngineAssociation": "5.8",
   "Category": "",
   "Description": "",
   "Modules": [
@@ -17,7 +17,7 @@
     },
     {
       "Name": "OpenXR",
-      "Enabled": true
+      "Enabled": false
     }
   ],
   "TargetPlatforms": [],

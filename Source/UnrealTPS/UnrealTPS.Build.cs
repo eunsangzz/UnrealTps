@@ -17,7 +17,7 @@ public class UnrealTPS : ModuleRules
 			"EnhancedInput",
 			"AIModule",
 			"NavigationSystem",
-			"GameplayTasks", "UMG", "Slate", "SlateCore"
+			"GameplayTasks", "UMG", "Slate", "SlateCore", "AnimGraphRuntime"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });

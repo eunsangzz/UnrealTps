@@ -1,6 +1,9 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "TPSCharacter.h"
+#include "TPSLayeredAnimInstance.h"
+#include "../World/RPGWorldGameMode.h"
+#include "../Components/RPGSkillComponent.h"
 #include "../RPG/RPGPlayerState.h"
 #include "../RPG/RPGProgressionComponent.h"
 #include "../Components/StaminaComponent.h"
@@ -93,6 +96,7 @@ ATPSCharacter::ATPSCharacter()
 	WeaponComponent->bEquipOnBeginPlay = false;
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
 	StaminaComponent = CreateDefaultSubobject<UStaminaComponent>(TEXT("StaminaComponent"));
+ SkillComponent = CreateDefaultSubobject<URPGSkillComponent>(TEXT("SkillComponent"));
 	DamageFlashLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("DamageFlashLight"));
 	DamageFlashLight->SetupAttachment(RootComponent);
 	DamageFlashLight->SetRelativeLocation(FVector(0.0f, 0.0f, 60.0f));
@@ -110,6 +114,14 @@ ATPSCharacter::ATPSCharacter()
 void ATPSCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+ if (IsInSafeArea() && (SkillComponent->IsCasting() || bMeleeAttacking || bChargingHeavy))
+ {
+  SkillComponent->CancelSkill();
+  StopFire();
+  StopHeavyCharge();
+  CancelMelee();
+ }
+ SkillComponent->UpdateSkill(DeltaTime);
  const bool bSprintMoving = bIsSprinting && !bMeleeAttacking && !bChargingHeavy && !bIsDodging
   && GetCharacterMovement()->IsMovingOnGround() && GetVelocity().SizeSquared2D() > 1.f;
  StaminaComponent->Update(DeltaTime, bSprintMoving, bIsSprinting || bMeleeAttacking || bChargingHeavy || bIsDodging, IsDead());
@@ -194,7 +206,7 @@ void ATPSCharacter::Move(const FInputActionValue& Value)
 {
 	const FVector2D MovementVector = Value.Get<FVector2D>();
 
-	if (!bCombatActive || IsDead() || !Controller || MovementVector.IsNearlyZero())
+	if (!bCombatActive || IsDead() || SkillComponent->IsCasting() || !Controller || MovementVector.IsNearlyZero())
 	{
 		return;
 	}
@@ -207,7 +219,7 @@ void ATPSCharacter::Move(const FInputActionValue& Value)
 
 	CachedMoveDirection = (ForwardDirection * MovementVector.Y + RightDirection * MovementVector.X).GetSafeNormal();
 
-	if (bIsDodging || bMeleeAttacking)
+	if (bIsDodging || (bMeleeAttacking && !bHeavyAttack))
 	{
 		return;
 	}
@@ -237,7 +249,7 @@ void ATPSCharacter::Look(const FInputActionValue& Value)
 void ATPSCharacter::Dodge()
 {
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
-	if (!bCombatActive || !bCanDodge || bIsDodging || !Movement || !Movement->IsMovingOnGround()
+	if (!bCombatActive || SkillComponent->IsCasting() || !bCanDodge || bIsDodging || !Movement || !Movement->IsMovingOnGround()
 		|| (HealthComponent && HealthComponent->IsDead()))
 	{
 		return;
@@ -290,7 +302,7 @@ void ATPSCharacter::Dodge()
 
 void ATPSCharacter::StartSprint()
 {
-	if (!bCombatActive || IsDead() || StaminaComponent->GetCurrent() <= 0.f) return;
+	if (!bCombatActive || IsDead() || SkillComponent->IsCasting() || StaminaComponent->GetCurrent() <= 0.f) return;
 	bIsSprinting = true;
 	UpdateMeleeMovement();
 }
@@ -350,7 +362,9 @@ void ATPSCharacter::ResolveSingleAimClick()
 
 void ATPSCharacter::StartFire()
 {
-	if (!bCombatActive || IsDead() || bIsDodging) return;
+	if (IsInSafeArea()) return;
+	if (!bCombatActive || IsDead() || bIsDodging || SkillComponent->IsCasting()) return;
+	if (GetProgression()) GetProgression()->MarkCombat();
 	bLightHeld = true;
 	if (!bMeleeAttacking && !bChargingHeavy && !bHeavyHeld && GetCharacterMovement()->IsMovingOnGround())
 	{
@@ -366,7 +380,9 @@ void ATPSCharacter::StopFire()
 
 void ATPSCharacter::StartHeavyCharge()
 {
-	if (!bCombatActive || IsDead() || bIsDodging || bHeavyHeld || !GetCharacterMovement()->IsMovingOnGround() || !StaminaComponent->CanSpend(StaminaComponent->HeavyCost)) return;
+	if (IsInSafeArea()) return;
+	if (!bCombatActive || IsDead() || SkillComponent->IsCasting() || bIsDodging || bHeavyHeld || !GetCharacterMovement()->IsMovingOnGround() || !StaminaComponent->CanSpend(StaminaComponent->HeavyCost)) return;
+	if (GetProgression()) GetProgression()->MarkCombat();
 	bHeavyHeld = true;
 	if (bMeleeAttacking || !GetCharacterMovement()->IsMovingOnGround()) return;
 	bChargingHeavy = true;
@@ -374,7 +390,8 @@ void ATPSCharacter::StartHeavyCharge()
 	if (Controller) SetActorRotation(FRotator(0.0f, Controller->GetControlRotation().Yaw, 0.0f));
 	GetWorldTimerManager().ClearTimer(AnimationTimerHandle);
 	bPlayingActionAnimation = true;
-	GetMesh()->PlayAnimation(ChargeAnimation, true);
+	if (auto* Animation = Cast<UTPSLayeredAnimInstance>(GetMesh()->GetAnimInstance()))
+		Animation->PlaySequence(ChargeAnimation, true);
 	UpdateMeleeMovement();
 }
 
@@ -390,11 +407,13 @@ void ATPSCharacter::StopHeavyCharge()
 
 void ATPSCharacter::BeginMeleeAttack(bool bHeavy, int32 Step)
 {
-	if (!bCombatActive || IsDead() || bIsDodging) return;
+	if (IsInSafeArea()) { StopHeavyCharge(); return; }
+	if (!bCombatActive || IsDead() || bIsDodging || SkillComponent->IsCasting()) return;
 	UAnimSequenceBase* Animation = bHeavy ? HeavyAttackAnimation.Get()
 		: (ComboAnimations.IsValidIndex(Step) ? ComboAnimations[Step].Get() : nullptr);
 	if (!Animation) return;
 	if (bHeavy && !StaminaComponent->Spend(StaminaComponent->HeavyCost)) { StopHeavyCharge(); return; }
+	if (GetProgression()) GetProgression()->MarkCombat();
 	bChargingHeavy = false;
 	bMeleeAttacking = true;
 	bHeavyAttack = bHeavy;
@@ -403,14 +422,14 @@ void ATPSCharacter::BeginMeleeAttack(bool bHeavy, int32 Step)
 	AttackDuration = Animation->GetPlayLength() / FMath::Max(0.1f, AttackPlayRate);
 	HitActors.Reset();
 	if (Controller) SetActorRotation(FRotator(0.0f, Controller->GetControlRotation().Yaw, 0.0f));
-	GetCharacterMovement()->StopMovementImmediately();
+	if (!bHeavy) GetCharacterMovement()->StopMovementImmediately();
 	PlayCharacterAnimation(Animation, false, AttackPlayRate);
 	UpdateMeleeMovement();
 }
 
 void ATPSCharacter::UpdateMelee(float DeltaTime)
 {
-	if (!bCombatActive || IsDead() || bIsDodging) return;
+	if (!bCombatActive || IsDead() || bIsDodging || SkillComponent->IsCasting()) return;
 	if (bChargingHeavy)
 	{
 		ChargeElapsed += DeltaTime;
@@ -480,8 +499,8 @@ void ATPSCharacter::UpdateMeleeMovement()
 {
 	if (IsDead() || !bCombatActive || bIsDodging) return;
 	GetCharacterMovement()->bOrientRotationToMovement = !bMeleeAttacking && !bChargingHeavy;
-	GetCharacterMovement()->MaxWalkSpeed = bMeleeAttacking ? 0.0f
-		: (bChargingHeavy ? WalkSpeed * 0.35f : (bIsSprinting ? SprintSpeed : WalkSpeed));
+	GetCharacterMovement()->MaxWalkSpeed = bMeleeAttacking && !bHeavyAttack ? 0.0f
+		: (bChargingHeavy || IsHeavyAttacking() ? WalkSpeed * 0.35f : bIsAiming ? AimWalkSpeed : (bIsSprinting ? SprintSpeed : WalkSpeed)) * EquipmentMovementMultiplier();
 }
 
 void ATPSCharacter::CancelMelee()
@@ -517,6 +536,7 @@ void ATPSCharacter::Reload()
 
 void ATPSCharacter::RestartCombat()
 {
+	if (ARPGWorldGameMode* Mode = GetWorld()->GetAuthGameMode<ARPGWorldGameMode>()) { Mode->RespawnInTown(Controller); return; }
 	if (ATPSGameMode* GameMode = GetWorld() ? GetWorld()->GetAuthGameMode<ATPSGameMode>() : nullptr)
 	{
 		GameMode->RestartCombat();
@@ -553,6 +573,7 @@ void ATPSCharacter::HandleDeath(
 	AController* InstigatedBy,
 	AActor* DamageCauser)
 {
+	SkillComponent->CancelSkill();
 	CancelMelee();
 	GetWorldTimerManager().ClearTimer(DodgeTimerHandle);
 	GetWorldTimerManager().ClearTimer(DodgeCooldownTimerHandle);
@@ -614,7 +635,7 @@ void ATPSCharacter::HandleWeaponReloaded()
 
 void ATPSCharacter::Jump()
 {
-	if (!bCombatActive || IsDead())
+	if (!bCombatActive || IsDead() || SkillComponent->IsCasting())
 	{
 		return;
 	}
@@ -629,6 +650,7 @@ bool ATPSCharacter::IsDead() const
 
 void ATPSCharacter::HandleCombatEnded()
 {
+ SkillComponent->CancelSkill();
 	CancelMelee();
 	if (HealthComponent) HealthComponent->SetInvulnerable(false);
 	GetWorldTimerManager().ClearTimer(DodgeTimerHandle);
@@ -900,7 +922,7 @@ void ATPSCharacter::PlayDeathAnimation()
 		return;
 	}
 
-	if (GetMesh()->GetSingleNodeInstance())
+	if (Cast<UTPSLayeredAnimInstance>(GetMesh()->GetAnimInstance()) || GetMesh()->GetSingleNodeInstance())
 	{
 		PlayCharacterAnimation(DeathAnimation, false);
 		return;
@@ -926,12 +948,10 @@ void ATPSCharacter::PlayCharacterAnimation(UAnimationAsset* Animation, bool bRes
 
 	bPlayingActionAnimation = true;
 	GetWorldTimerManager().ClearTimer(AnimationTimerHandle);
-	GetMesh()->PlayAnimation(Animation, false);
-
-	if (UAnimSingleNodeInstance* SingleNodeInstance = GetMesh()->GetSingleNodeInstance())
-	{
-		SingleNodeInstance->SetPlayRate(PlayRate);
-	}
+	if (!Cast<UTPSLayeredAnimInstance>(GetMesh()->GetAnimInstance()))
+		GetMesh()->SetAnimInstanceClass(UTPSLayeredAnimInstance::StaticClass());
+	if (auto* Instance = Cast<UTPSLayeredAnimInstance>(GetMesh()->GetAnimInstance()))
+		Instance->PlaySequence(Cast<UAnimSequenceBase>(Animation), false, PlayRate);
 
 	if (bRestoreLocomotion)
 	{
@@ -965,16 +985,11 @@ void ATPSCharacter::UpdateLocomotionAnimation()
 		return;
 	}
 
-	if (UAnimSingleNodeInstance* SingleNodeInstance = GetMesh()->GetSingleNodeInstance())
-	{
-		if (SingleNodeInstance->GetAnimationAsset() == DesiredAnimation)
-		{
-			SingleNodeInstance->SetPlayRate(DesiredAnimation == MoveAnimation ? FMath::Clamp(GetVelocity().Size2D() / WalkSpeed, 0.7f, 1.8f) : 1.0f);
-			return;
-		}
-	}
-
-	GetMesh()->PlayAnimation(DesiredAnimation, true);
+	if (!Cast<UTPSLayeredAnimInstance>(GetMesh()->GetAnimInstance()))
+		GetMesh()->SetAnimInstanceClass(UTPSLayeredAnimInstance::StaticClass());
+	if (auto* Instance = Cast<UTPSLayeredAnimInstance>(GetMesh()->GetAnimInstance()))
+		Instance->PlaySequence(Cast<UAnimSequenceBase>(DesiredAnimation), true,
+			DesiredAnimation == MoveAnimation ? FMath::Clamp(GetVelocity().Size2D() / WalkSpeed, 0.7f, 1.8f) : 1.f, false);
 }
 
 void ATPSCharacter::ApplyScopedVisibility()
@@ -996,13 +1011,13 @@ void ATPSCharacter::ApplyAimingState()
 	{
 		bUseControllerRotationYaw = true;
 		GetCharacterMovement()->bOrientRotationToMovement = false;
-		GetCharacterMovement()->MaxWalkSpeed = AimWalkSpeed;
+		GetCharacterMovement()->MaxWalkSpeed = AimWalkSpeed * EquipmentMovementMultiplier();
 	}
 	else
 	{
 		bUseControllerRotationYaw = false;
 		GetCharacterMovement()->bOrientRotationToMovement = true;
-		GetCharacterMovement()->MaxWalkSpeed = bIsSprinting ? SprintSpeed : WalkSpeed;
+		GetCharacterMovement()->MaxWalkSpeed = (bIsSprinting ? SprintSpeed : WalkSpeed) * EquipmentMovementMultiplier();
 	}
 }
 
@@ -1017,7 +1032,7 @@ void ATPSCharacter::EndDodge()
 		Movement->BrakingDecelerationWalking = DefaultBrakingDeceleration;
 		Movement->StopMovementImmediately();
 		Movement->bOrientRotationToMovement = true;
-		Movement->MaxWalkSpeed = bIsSprinting ? SprintSpeed : WalkSpeed;
+		Movement->MaxWalkSpeed = (bIsSprinting ? SprintSpeed : WalkSpeed) * EquipmentMovementMultiplier();
 	}
 
 	if (HealthComponent)
@@ -1098,12 +1113,14 @@ void ATPSCharacter::ApplyProgression()
 {
  if (URPGProgressionComponent* Progression = GetProgression())
  {
+  UpdateMeleeMovement();
   HealthComponent->SetMaxHealth(Progression->GetStat(ERPGStat::Health));
   StaminaComponent->SetMaximum(Progression->GetStat(ERPGStat::Stamina), IsDead());
  }
 }
 void ATPSCharacter::PrepareForStatsMenu()
 {
+ SkillComponent->CancelSkill();
  StopFire();
  StopSprint();
  StopHeavyCharge();
@@ -1115,4 +1132,21 @@ void ATPSCharacter::PrepareForStatsMenu()
  CachedMoveDirection = FVector::ZeroVector;
  ConsumeMovementInputVector();
  GetCharacterMovement()->StopMovementImmediately();
+}
+
+bool ATPSCharacter::CanStartSkill() const
+{
+ return !IsInSafeArea() && bCombatActive && !IsDead() && !bMeleeAttacking && !bChargingHeavy && !bIsDodging
+  && !SkillComponent->IsCasting() && GetCharacterMovement()->IsMovingOnGround();
+}
+
+bool ATPSCharacter::IsInSafeArea() const
+{
+ const ARPGWorldGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<ARPGWorldGameMode>() : nullptr;
+ return Mode && Mode->IsSafePosition(GetActorLocation());
+}
+
+float ATPSCharacter::EquipmentMovementMultiplier() const
+{
+ return 1.f + (GetProgression() ? GetProgression()->GetEquipmentBonus(ERPGEquipmentSlot::Boots) : 0.f);
 }

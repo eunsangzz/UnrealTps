@@ -15,6 +15,7 @@ public:
 	virtual void DrawHUD() override;
 
 protected:
+	void DrawSkillBar(const class ATPSCharacter* Character, float Scale);
 	void DrawPlayerStatus(const class ATPSCharacter* Character, float Scale);
 	void DrawWeaponStatus(const class ATPSCharacter* Character, float Scale);
 	void DrawRemainingEnemies(float Scale);

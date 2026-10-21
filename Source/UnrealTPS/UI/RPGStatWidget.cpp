@@ -78,7 +78,7 @@ void URPGStatWidget::Refresh()
 {
 	if (!Progression || !Summary) return;
 	const FRPGProfile P = Progression->GetProfile();
-	Summary->SetText(FText::FromString(FString::Printf(TEXT("CHARACTER  /  LEVEL %d\nStat points: %d   Skill points: %d\nGold: %lld"), P.Level, P.StatPoints, P.SkillPoints, P.Gold)));
+	Summary->SetText(FText::FromString(FString::Printf(TEXT("CHARACTER  /  LEVEL %d\nStat points: %d   Skill points: %d\nGold: %lld\nDefense: %.0f   Move speed: +%.1f%%"), P.Level, P.StatPoints, P.SkillPoints, P.Gold, Progression->GetEquipmentBonus(ERPGEquipmentSlot::Armor), Progression->GetEquipmentBonus(ERPGEquipmentSlot::Boots)*100)));
 	const TCHAR* Names[] = {TEXT("Max Health"), TEXT("Melee Attack"), TEXT("Ranged Attack"), TEXT("Max Stamina")};
 	for (int32 I = 0; I < Values.Num(); ++I)
 	{
@@ -94,6 +94,13 @@ void URPGStatWidget::InvestStamina() { if (Progression) Progression->InvestStat(
 void URPGStatWidget::Close() { if (ARPGPlayerController* PC = Cast<ARPGPlayerController>(GetOwningPlayer())) PC->CloseStats(); }
 FReply URPGStatWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
+	if (Event.GetKey() == EKeys::P || Event.GetKey() == EKeys::I)
+ { if (auto* PC = Cast<ARPGPlayerController>(GetOwningPlayer())) PC->HandleEquipmentKey(Event.GetKey()); return FReply::Handled(); }
+ if (Event.GetKey() == EKeys::K)
+	{
+		if (ARPGPlayerController* PC = Cast<ARPGPlayerController>(GetOwningPlayer())) PC->ToggleSkills();
+		return FReply::Handled();
+	}
 	if (Event.GetKey() == EKeys::C || Event.GetKey() == EKeys::Escape) { Close(); return FReply::Handled(); }
 	return Super::NativeOnPreviewKeyDown(Geometry, Event);
 }

@@ -26,13 +26,14 @@ void UEnemyCombatComponent::ConfigureForEnemyType(EEnemyType EnemyType)
 
 bool UEnemyCombatComponent::IsTargetInAttackRange(const AEnemyCharacter* Enemy, const AActor* Target) const
 {
-	return Enemy && Target && FVector::DistSquared(Enemy->GetActorLocation(), Target->GetActorLocation()) <= FMath::Square(AttackRange);
+	return Enemy && Target && FVector::DistSquared(Enemy->GetActorLocation(), Target->GetActorLocation()) <= FMath::Square(AttackRange)
+		&& Enemy->HasLineOfSightToTarget(Target);
 }
 
 void UEnemyCombatComponent::PerformAttack(AEnemyCharacter* Enemy, AActor* Target)
 {
 	const UWorld* World = Enemy ? Enemy->GetWorld() : nullptr;
-	if (!World || !Enemy || !Target || World->GetTimeSeconds() - LastAttackTime < AttackCooldown)
+	if (!World || !Enemy || !Target || Enemy->IsFrozen() || Enemy->GetEnemyState() == EEnemyState::Dead || World->GetTimeSeconds() - LastAttackTime < AttackCooldown)
 	{
 		return;
 	}

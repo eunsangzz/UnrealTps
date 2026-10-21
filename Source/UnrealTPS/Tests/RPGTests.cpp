@@ -18,6 +18,9 @@
 #include "../Weapon/WeaponBase.h"
 #include "HAL/FileManager.h"
 #include "Misc/Paths.h"
+#include "../Components/RPGSkillComponent.h"
+#include "../Components/EnemyCombatComponent.h"
+#include "Components/BoxComponent.h"
 
 namespace RPGTests
 {
@@ -41,7 +44,7 @@ struct FWorldFixture
 		World->InitializeActorsForPlay(URL);
 		World->BeginPlay();
 	}
-	~FWorldFixture() { GEngine->DestroyWorldContext(World); World->DestroyWorld(false); }
+	~FWorldFixture() { World->EndPlay(EEndPlayReason::Quit); GEngine->DestroyWorldContext(World); World->DestroyWorld(false); }
 	AEnemyCharacter* Enemy(FVector Position = FVector(500, 0, 100))
 	{
 		const FTransform Transform(FRotator::ZeroRotator, Position);
@@ -261,6 +264,142 @@ bool FRPGCombatTest::RunTest(const FString& Parameters)
 	P->InvestStat(ERPGStat::Ranged);
 	Weapon->Fire();
 	TestTrue(TEXT("Ranged investment changes actual shot damage"), FMath::IsNearlyEqual(Enemy->HealthComponent->GetCurrentHealth(), Before - 46.f, 0.01f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRPGSkillProgressionTest, "UnrealTPS.Skills.ProgressionAndMigration", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRPGSkillProgressionTest::RunTest(const FString& Parameters)
+{
+	RPGTests::FWorldFixture Fixture;
+	URPGProgressionComponent* P = Fixture.World->SpawnActor<ARPGPlayerState>()->Progression;
+	TestFalse(TEXT("No free skill at level one"), P->LearnOrUpgradeSkill(ERPGSkill::IceDash));
+	P->GrantExperience(250);
+	TestTrue(TEXT("Learn dash costs one point"), P->LearnOrUpgradeSkill(ERPGSkill::IceDash));
+	TestEqual(TEXT("One point remains"), P->GetProfile().SkillPoints, 1);
+	TestTrue(TEXT("Learn nova"), P->LearnOrUpgradeSkill(ERPGSkill::FrostNova));
+	TestFalse(TEXT("Insufficient points reject upgrade"), P->LearnOrUpgradeSkill(ERPGSkill::IceDash));
+	TestFalse(TEXT("Invalid skill rejected"), P->LearnOrUpgradeSkill(static_cast<ERPGSkill>(3)));
+	TestTrue(TEXT("Spent skill points remain a valid profile"), P->GetGrowthData()->IsValidProfile(P->GetProfile()));
+	P->GrantExperience(2000);
+	P->LearnOrUpgradeSkill(ERPGSkill::IceDash);
+	P->LearnOrUpgradeSkill(ERPGSkill::IceDash);
+	const int32 Points = P->GetProfile().SkillPoints;
+	TestFalse(TEXT("Rank capped at three"), P->LearnOrUpgradeSkill(ERPGSkill::IceDash));
+	TestEqual(TEXT("Max rank request does not spend"), P->GetProfile().SkillPoints, Points);
+	FRPGProfile Invalid = P->GetProfile();
+	Invalid.SkillRanks[0] = 4;
+	TestFalse(TEXT("Invalid saved rank rejected"), P->RestoreProfile(Invalid));
+	UGameInstance* GI = NewObject<UGameInstance>(GEngine);
+	const FString Slot = TEXT("RPGTest_Skills_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	URPGSaveSubsystem* Save = NewObject<URPGSaveSubsystem>(GI);
+	Save->SlotName = Slot;
+	URPGProgressionComponent* Restored = Fixture.World->SpawnActor<ARPGPlayerState>()->Progression;
+	Save->LoadInto(Restored);
+	TestTrue(TEXT("Save learned skills"), Save->SaveProfile(P->GetProfile()));
+	URPGSaveSubsystem* Reload = NewObject<URPGSaveSubsystem>(GI);
+	Reload->SlotName = Slot;
+	Reload->LoadInto(Restored);
+	TestEqual(TEXT("Skill rank survives new save subsystem"), Restored->GetSkillRank(ERPGSkill::IceDash), 3);
+	TestEqual(TEXT("Unspent points restored"), Restored->GetProfile().SkillPoints, Points);
+	URPGSaveGame* Legacy = NewObject<URPGSaveGame>();
+	Legacy->Version = 1;
+	Legacy->Profile.Level = 3;
+	Legacy->Profile.StatPoints = 6;
+	Legacy->Profile.SkillPoints = 2;
+	Legacy->Profile.Gold = 321;
+	UGameplayStatics::SaveGameToSlot(Legacy, Slot, 0);
+	URPGSaveSubsystem* Migration = NewObject<URPGSaveSubsystem>(GI);
+	Migration->SlotName = Slot;
+	Migration->LoadInto(Restored);
+	TestEqual(TEXT("Legacy gold preserved"), Restored->GetProfile().Gold, int64(321));
+	TestEqual(TEXT("Legacy points preserved"), Restored->GetProfile().SkillPoints, 2);
+	TestEqual(TEXT("Legacy skills start unlearned"), Restored->GetSkillRank(ERPGSkill::IceDash), 0);
+	const URPGSaveGame* Migrated = Cast<URPGSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot, 0));
+	TestTrue(TEXT("Migrated save is version three"), Migrated && Migrated->Version == 3);
+	const URPGSaveGame* Backup = Cast<URPGSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot + TEXT("_v1_backup"), 0));
+	TestTrue(TEXT("Version one backup remains readable"), Backup && Backup->Version == 1 && Backup->Profile.Gold == 321);
+	UGameplayStatics::DeleteGameInSlot(Slot, 0);
+	UGameplayStatics::DeleteGameInSlot(Slot + TEXT("_v1_backup"), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRPGSkillCombatTest, "UnrealTPS.Skills.CombatAndControl", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRPGSkillCombatTest::RunTest(const FString& Parameters)
+{
+	RPGTests::FWorldFixture Fixture;
+	ARPGPlayerController* PC = Fixture.World->SpawnActor<ARPGPlayerController>();
+	ATPSCharacter* Player = Fixture.World->SpawnActor<ATPSCharacter>(FVector(0, 0, 100), FRotator::ZeroRotator);
+	PC->Possess(Player);
+	Player->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	URPGSkillComponent* Skills = Player->GetSkills();
+	URPGProgressionComponent* P = Player->GetProgression();
+	TestFalse(TEXT("Unlearned skill rejected"), Skills->TryActivateSlot(0));
+	TestEqual(TEXT("Rejected cast has no cooldown"), Skills->GetCooldownRemaining(ERPGSkill::IceDash), 0.f);
+	P->GrantExperience(250);
+	P->LearnOrUpgradeSkill(ERPGSkill::IceDash);
+	P->LearnOrUpgradeSkill(ERPGSkill::FrostNova);
+	TestFalse(TEXT("Slot three stays empty"), Skills->TryActivateSlot(2));
+	TestFalse(TEXT("Slot four stays empty"), Skills->TryActivateSlot(3));
+	Player->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	TestFalse(TEXT("Airborne cast rejected"), Skills->TryActivateSlot(0));
+	Player->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	AEnemyCharacter* Enemy = Fixture.Enemy(FVector(250, 0, 100));
+	Enemy->HealthComponent->SetMaxHealth(500);
+	const float StaminaBefore = Player->GetStamina()->GetCurrent();
+	TestTrue(TEXT("Dash activates"), Skills->TryActivateSlot(0));
+	TestFalse(TEXT("Cannot cast another skill during dash"), Skills->TryActivateSlot(1));
+	Skills->UpdateSkill(0.3f);
+	TestTrue(TEXT("Dash moves forward"), Player->GetActorLocation().X > 100);
+	TestTrue(TEXT("Dash stops at enemy collision"), Player->GetActorLocation().X < 250);
+	TestTrue(TEXT("Dash deals scaled damage"), FMath::IsNearlyEqual(Enemy->HealthComponent->GetCurrentHealth(), 500 - 29 * 1.5f));
+	TestEqual(TEXT("Dash applies 30 percent slow"), Enemy->GetSlowMultiplier(), 0.7f);
+	TestEqual(TEXT("Skill does not spend stamina"), Player->GetStamina()->GetCurrent(), StaminaBefore);
+	TestFalse(TEXT("Cooldown rejects repeat cast"), Skills->TryActivateSlot(0));
+	TestTrue(TEXT("Cooldown begins at six seconds"), FMath::IsNearlyEqual(Skills->GetCooldownRemaining(ERPGSkill::IceDash), 6.f));
+	Player->SetActorLocation(FVector(0, 0, 100));
+	Player->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	AEnemyCharacter* FarEnemy = Fixture.Enemy(FVector(450, 0, 100));
+	FarEnemy->HealthComponent->SetMaxHealth(500);
+	AEnemyCharacter* BehindWall = Fixture.Enemy(FVector(0, 250, 100));
+	BehindWall->HealthComponent->SetMaxHealth(500);
+	AActor* Wall = Fixture.World->SpawnActor<AActor>();
+	UBoxComponent* Box = NewObject<UBoxComponent>(Wall);
+	Wall->SetRootComponent(Box);
+	Box->SetBoxExtent(FVector(70, 10, 150));
+	Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	Box->SetCollisionResponseToAllChannels(ECR_Block);
+	Box->RegisterComponent();
+	Wall->SetActorLocation(FVector(0, 125, 100));
+	TestTrue(TEXT("Nova activates"), Skills->TryActivateSlot(1));
+	Skills->UpdateSkill(0.2f);
+	TestTrue(TEXT("Nova freezes nearby enemy"), Enemy->IsFrozen());
+	TestTrue(TEXT("Nova applies damage once"), FMath::IsNearlyEqual(Enemy->HealthComponent->GetCurrentHealth(), 500 - 29 * 3.5f));
+	Skills->UpdateSkill(0.25f);
+	TestTrue(TEXT("Cast tail cannot hit twice"), FMath::IsNearlyEqual(Enemy->HealthComponent->GetCurrentHealth(), 500 - 29 * 3.5f));
+	TestFalse(TEXT("Enemy outside radius not frozen"), FarEnemy->IsFrozen());
+	TestFalse(TEXT("Wall blocks freeze"), BehindWall->IsFrozen());
+	TestEqual(TEXT("Wall blocks damage"), BehindWall->HealthComponent->GetCurrentHealth(), 500.f);
+	const float PlayerHealth = Player->GetHealthComponent()->GetCurrentHealth();
+	Enemy->CombatComponent->PerformAttack(Enemy, Player);
+	TestEqual(TEXT("Frozen enemy cannot attack"), Player->GetHealthComponent()->GetCurrentHealth(), PlayerHealth);
+	Enemy->MoveDirectlyTo(FVector(500, 0, 100));
+	TestTrue(TEXT("Frozen enemy cannot move"), Enemy->GetVelocity().IsNearlyZero());
+	for (int32 I = 0; I < 11; ++I) Fixture.World->Tick(LEVELTICK_TimeOnly, 0.1f);
+	Enemy->UpdateCrowdControl();
+	TestFalse(TEXT("Freeze expires"), Enemy->IsFrozen());
+	TestEqual(TEXT("Slow remains after freeze"), Enemy->GetSlowMultiplier(), 0.7f);
+	for (int32 I = 0; I < 51; ++I) Fixture.World->Tick(LEVELTICK_TimeOnly, 0.1f);
+	Enemy->UpdateCrowdControl();
+	TestEqual(TEXT("Slow expires"), Enemy->GetSlowMultiplier(), 1.f);
+	Player->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	TestTrue(TEXT("Dash available after cooldown"), Skills->TryActivateSlot(0));
+	Player->GetHealthComponent()->Die();
+	Skills->UpdateSkill(0.1f);
+	TestFalse(TEXT("Death cancels cast"), Skills->IsCasting());
+	TestTrue(TEXT("Death is not undone by cast cleanup"), Player->IsDead());
+	Enemy->ApplyFreeze(1.f);
+	Enemy->HealthComponent->Die(PC, Player);
+	TestFalse(TEXT("Frozen death cannot retain freeze"), Enemy->IsFrozen());
 	return true;
 }
 #endif

@@ -10,12 +10,37 @@ class UNREALTPS_API ARPGPlayerController : public APlayerController
 	GENERATED_BODY()
 public:
 	void ToggleStats();
+ void ToggleEquipment();
+ void ToggleInventory();
+ void OpenBlacksmith(class ARPGEquipmentActor* NPC);
+ void CloseTopEquipmentMenu();
+ void CancelMining();
+ bool HasEquipmentMenu() const;
+ bool HasAnyRPGMenu() const;
+ bool HandleEquipmentKey(FKey Key);
 	void CloseStats();
-	bool IsStatsOpen() const { return StatWidget != nullptr; }
+	void ToggleSkills();
+	void CloseMenus();
+	bool IsStatsOpen() const;
+	bool IsSkillsOpen() const;
+	void ActivateSkill1();
+	void ActivateSkill2();
+	void ActivateSkill3();
+	void ActivateSkill4();
+	void Interact();
+	AActor* GetInteractionTarget() const;
 protected:
 	virtual void SetupInputComponent() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 private:
-	UPROPERTY() TObjectPtr<class URPGStatWidget> StatWidget;
+	UPROPERTY() TObjectPtr<class UUserWidget> ActiveMenu;
+	void OpenMenu(TSubclassOf<class UUserWidget> MenuClass, FVector2D Size);
+	void ActivateSlot(int32 Slot);
+ void ToggleLiveMenu(int32 Kind);
+ void RefreshLiveFocus();
+ UPROPERTY() TObjectPtr<class URPGEquipmentWidget> EquipmentMenu;
+ UPROPERTY() TObjectPtr<class URPGEquipmentWidget> InventoryMenu;
+ UPROPERTY() TObjectPtr<class URPGEquipmentWidget> BlacksmithMenu;
+ UPROPERTY() TArray<TObjectPtr<class URPGEquipmentWidget>> LiveMenus;
 	bool bPreviousCursor = false;
 };

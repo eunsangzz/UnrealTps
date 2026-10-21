@@ -30,6 +30,11 @@ static int64 ExpectedPIEGold = 0;
 bool FRPGPIEVerify::Update()
 {
 	UWorld* World = GEditor->PlayWorld;
+	if (GetCurrentRunTime() > 20.0)
+	{
+		Test->AddError(FString::Printf(TEXT("PIE stage %d timed out (world %s)"), Stage, *GetNameSafe(World)));
+		return true;
+	}
 	if (!World || !World->HasBegunPlay()) return false;
 	ARPGPlayerController* PC = Cast<ARPGPlayerController>(World->GetFirstPlayerController());
 	if (!PC || !PC->GetPawn()) return false;
@@ -37,6 +42,9 @@ bool FRPGPIEVerify::Update()
 	if (!Test->TestNotNull(TEXT("PIE uses RPG character"), Player)) return true;
 	URPGProgressionComponent* P = Player->GetProgression();
 	if (!Test->TestNotNull(TEXT("PIE growth bound"), P)) return true;
+	// Protect the freshly spawned pawn before render waits; random patrol attacks
+	// must not race the full-health restoration assertion.
+	if (Stage == -1 && Player->IsDead()) return false;
 	Player->GetHealthComponent()->SetInvulnerable(true);
 	if (Stage == 0)
 	{
@@ -101,6 +109,8 @@ bool FRPGPIEVerify::Update()
 		}
 		Test->TestFalse(TEXT("C closes reopened menu"), PC->IsStatsOpen());
 		Player->GetHealthComponent()->Die();
+		Test->TestEqual(TEXT("Death enters defeat before restart"), World->GetAuthGameMode<ATPSGameMode>()->GetCombatState(), ETPSCombatState::Defeat);
+		UE_LOG(LogTemp, Display, TEXT("RPG restart level=%s state=%d paused=%d"), *UGameplayStatics::GetCurrentLevelName(World, true), int32(World->GetAuthGameMode<ATPSGameMode>()->GetCombatState()), UGameplayStatics::IsGamePaused(World));
 		World->GetAuthGameMode<ATPSGameMode>()->RestartCombat();
 		return true;
 	}
@@ -137,11 +147,13 @@ bool FRPGPIETest::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FRPGPIEVerify(this, 1));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FRPGPIEVerify(this, 2));
+	ADD_LATENT_AUTOMATION_COMMAND(FRPGPIEVerify(this, -1));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(3.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FRPGPIEVerify(this, 3));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FRPGPIEVerify(this, -1));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(3.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FRPGPIEVerify(this, 4));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));

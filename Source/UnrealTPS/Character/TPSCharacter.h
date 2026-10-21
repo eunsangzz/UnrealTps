@@ -10,6 +10,7 @@
 class UCameraComponent;
 class URPGProgressionComponent;
 class UStaminaComponent;
+class URPGSkillComponent;
 class UHealthComponent;
 class UAnimationAsset;
 class UAnimMontage;
@@ -26,6 +27,7 @@ UCLASS()
 class UNREALTPS_API ATPSCharacter : public ACharacter
 {
 	GENERATED_BODY()
+	friend class FGuardianCombatProbe;
 
 public:
 	ATPSCharacter();
@@ -33,7 +35,12 @@ public:
  UFUNCTION(BlueprintPure, Category="RPG") URPGProgressionComponent* GetProgression() const;
  UFUNCTION(BlueprintPure, Category="RPG") UStaminaComponent* GetStamina() const { return StaminaComponent; }
  void PrepareForStatsMenu();
+ bool CanStartSkill() const;
+ bool IsInSafeArea() const;
+ UFUNCTION(BlueprintPure, Category="RPG|Skills") URPGSkillComponent* GetSkills() const { return SkillComponent; }
+ UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="RPG|Skills") TObjectPtr<URPGSkillComponent> SkillComponent;
  UFUNCTION() void ApplyProgression();
+ float EquipmentMovementMultiplier() const;
  void BindProgression();
  UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="RPG") TObjectPtr<UStaminaComponent> StaminaComponent;
 
@@ -290,6 +297,8 @@ private:
 	friend class FAuroraMeleeTest;
 	friend class FRPGPIEVerify;
 	friend class FRPGCombatTest;
+ friend class URPGSkillComponent;
+	friend class FRPGSkillCombatTest;
 
 	void ConfigureDefaultInput();
 	void UpdateCamera(float DeltaTime);

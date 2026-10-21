@@ -33,6 +33,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Perception", meta = (ClampMin = "0.0"))
 	float SightDistance = 1000.0f;
 
+	// Nearby players are detected in all directions, including behind cover.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Perception", meta = (ClampMin = "0.0", Units = "cm"))
+	float ProximityDetectionDistance = 1000.0f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Perception", meta = (ClampMin = "0.0", ClampMax = "360.0"))
 	float HorizontalSightAngle = 110.0f;
 

@@ -1,6 +1,12 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "HealthComponent.h"
+#include "../Character/TPSCharacter.h"
+#include "../RPG/RPGProgressionComponent.h"
+#include "../RPG/RPGPlayerController.h"
+#include "../World/RPGWorldGameMode.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/Pawn.h"
 
 #include "GameFramework/Actor.h"
 
@@ -26,11 +32,22 @@ void UHealthComponent::BeginPlay()
 
 float UHealthComponent::TakeDamage(float DamageAmount, AController* InstigatedBy, AActor* DamageCauser)
 {
+	if (const ARPGWorldGameMode* Mode = GetWorld()->GetAuthGameMode<ARPGWorldGameMode>())
+	{
+		const AActor* Source = InstigatedBy && InstigatedBy->GetPawn() ? InstigatedBy->GetPawn() : DamageCauser;
+		if (Mode->IsSafePosition(GetOwner()->GetActorLocation()) || (Source && Mode->IsSafePosition(Source->GetActorLocation()))) return 0.f;
+	}
 	if (bIsDead || bIsInvulnerable || DamageAmount <= 0.0f)
 	{
 		return 0.0f;
 	}
 
+	if (!FMath::IsFinite(DamageAmount)) return 0.f;
+	if (auto* Player = Cast<ATPSCharacter>(GetOwner()))
+	{
+	 if (auto* Growth = Player->GetProgression()) { DamageAmount *= 100.f / (100.f + Growth->GetEquipmentBonus(ERPGEquipmentSlot::Armor)); Growth->MarkCombat(); }
+	 if (auto* PC = Cast<ARPGPlayerController>(Player->GetController())) { PC->CancelMining(); PC->CloseMenus(); }
+	}
 	const float PreviousHealth = CurrentHealth;
 	CurrentHealth = FMath::Clamp(CurrentHealth - DamageAmount, 0.0f, MaxHealth);
 	const float AppliedDamage = PreviousHealth - CurrentHealth;
@@ -40,6 +57,8 @@ float UHealthComponent::TakeDamage(float DamageAmount, AController* InstigatedBy
 		return 0.0f;
 	}
 
+	if (auto* Attacker = InstigatedBy ? Cast<ATPSCharacter>(InstigatedBy->GetPawn()) : nullptr)
+	 if (Attacker->GetProgression()) Attacker->GetProgression()->MarkCombat();
 	OnDamaged.Broadcast(this, AppliedDamage, InstigatedBy, DamageCauser);
 	OnHealthChanged.Broadcast(this, CurrentHealth, MaxHealth, -AppliedDamage, DamageCauser);
 
@@ -78,6 +97,8 @@ void UHealthComponent::Die(AController* InstigatedBy, AActor* DamageCauser)
 	}
 
 	const float PreviousHealth = CurrentHealth;
+	if (auto* Player = Cast<ATPSCharacter>(GetOwner()))
+	 if (auto* PC = Cast<ARPGPlayerController>(Player->GetController())) { PC->CancelMining(); PC->CloseMenus(); }
 	bIsDead = true;
 	CurrentHealth = 0.0f;
 

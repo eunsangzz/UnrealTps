@@ -90,6 +90,9 @@ void ATPSAIController::UpdateBlackboardTarget()
 
 		if (Enemy->ShouldLoseTarget())
 		{
+			// Start the leash reset before clearing the target; otherwise the
+			// character tick cannot observe that its target left the field.
+			Enemy->ReturnHome();
 			Enemy->ClearAITarget();
 			Blackboard->ClearValue(TargetActorKey);
 			return;

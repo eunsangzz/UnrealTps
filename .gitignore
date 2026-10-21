@@ -6,6 +6,8 @@ Intermediate/
 Saved/
 
 # Visual Studio generated files
+*.slnx
+Automation_*.sln
 .vs/
 *.VC.db
 *.VC.opendb

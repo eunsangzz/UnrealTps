@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "EnemyPerceptionComponent.h"
+#include "HealthComponent.h"
 
 #include "DrawDebugHelpers.h"
 #include "Kismet/GameplayStatics.h"
@@ -36,6 +37,8 @@ void UEnemyPerceptionComponent::DrawDetectionRange(const AEnemyCharacter* Enemy)
 
 	const FVector EyeLocation = Enemy->GetActorLocation() + FVector(0.0f, 0.0f, Enemy->BaseEyeHeight);
 	const FColor DetectionColor = TargetActor ? FColor::Red : FColor::Yellow;
+	DrawDebugSphere(Enemy->GetWorld(), Enemy->GetActorLocation(), ProximityDetectionDistance,
+		24, DetectionColor, false, 0.0f, 0, 1.0f);
 
 	DrawDebugCone(
 		Enemy->GetWorld(),
@@ -71,9 +74,17 @@ bool UEnemyPerceptionComponent::TryAcquireTarget(AEnemyCharacter* Enemy)
 
 bool UEnemyPerceptionComponent::CanSeeTarget(const AEnemyCharacter* Enemy, const AActor* Target) const
 {
-	if (!Enemy || !Target)
+	if (!Enemy || !Target || !Enemy->IsAllowedFieldTarget(Target))
 	{
 		return false;
+	}
+	if (const UHealthComponent* Health = Target->FindComponentByClass<UHealthComponent>())
+		if (Health->IsDead()) return false;
+
+	if (ProximityDetectionDistance > 0.f && FVector::DistSquared(Enemy->GetActorLocation(), Target->GetActorLocation())
+		<= FMath::Square(ProximityDetectionDistance))
+	{
+		return true;
 	}
 
 	const FVector EyeLocation = Enemy->GetActorLocation() + FVector(0.0f, 0.0f, Enemy->BaseEyeHeight);
@@ -122,7 +133,10 @@ bool UEnemyPerceptionComponent::ShouldLoseTarget(const AEnemyCharacter* Enemy) c
 		return false;
 	}
 
-	const float LoseTargetDistance = SightDistance * LoseTargetDistanceMultiplier;
+	if (!Enemy->IsAllowedFieldTarget(TargetActor)) return true;
+	if (const UHealthComponent* Health = TargetActor->FindComponentByClass<UHealthComponent>())
+		if (Health->IsDead()) return true;
+	const float LoseTargetDistance = FMath::Max(SightDistance, ProximityDetectionDistance) * LoseTargetDistanceMultiplier;
 	const bool bTargetTooFar = FVector::DistSquared2D(Enemy->GetActorLocation(), TargetActor->GetActorLocation())
 		> FMath::Square(LoseTargetDistance);
 	const bool bMemoryExpired = Enemy->GetWorld()->GetTimeSeconds() - LastTargetSeenTime > LoseSightGraceDuration;

@@ -49,7 +49,8 @@ void UTPSBTTask_ChaseTarget::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* 
 
 	AIController->SetFocus(TargetActor);
 
-	const float AcceptanceRadius = Enemy->GetAttackRange() * 0.8f;
+	const float AcceptanceRadius = Enemy->HasLineOfSightToTarget(TargetActor)
+		? Enemy->GetAttackRange() * 0.8f : 80.f;
 	const bool bFollowingNavigationPath = Enemy->RequestAIMove(Destination, AcceptanceRadius);
 	if (!bFollowingNavigationPath || Enemy->GetVelocity().SizeSquared2D() < FMath::Square(Enemy->GetChaseSpeed() * 0.35f))
 	{

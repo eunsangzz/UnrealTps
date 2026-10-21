@@ -30,6 +30,12 @@ class UNREALTPS_API AEnemyCharacter : public ACharacter
 
 public:
 	AEnemyCharacter();
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="RPG|Field") TObjectPtr<class ARPGRegion> FieldRegion;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="RPG|Field") int32 EnemyLevel = 1;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="RPG|Field") float FieldLeashRadius = 1200.f;
+	bool IsReturningHome() const { return bReturningHome; }
+	void ReturnHome();
+	bool IsAllowedFieldTarget(const AActor* Target) const;
 
 	virtual void Tick(float DeltaTime) override;
 
@@ -71,9 +77,14 @@ public:
 	bool RequestAIMove(const FVector& Destination, float AcceptanceRadius);
 	void MoveDirectlyTo(const FVector& Destination);
 	void PerformAttack();
+	UFUNCTION(BlueprintCallable, Category="Combat|Status") virtual void ApplySlow(float Fraction, float Duration);
+	UFUNCTION(BlueprintCallable, Category="Combat|Status") virtual void ApplyFreeze(float Duration);
+	UFUNCTION(BlueprintPure, Category="Combat|Status") bool IsFrozen() const;
+	UFUNCTION(BlueprintPure, Category="Combat|Status") float GetSlowMultiplier() const;
+	void UpdateCrowdControl();
  UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="RPG|Rewards", meta=(ClampMin="0")) int32 ExperienceReward = 25;
  UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="RPG|Rewards", meta=(ClampMin="0")) int32 GoldReward = 10;
- void GrantDeathRewards(AController* InstigatedBy);
+ virtual void GrantDeathRewards(AController* InstigatedBy);
 	void PlayAttackAnimation();
 	bool CanSeeTarget(const AActor* Target) const;
 	bool IsTargetInAttackRange() const;
@@ -97,6 +108,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy")
 	EEnemyType EnemyType = EEnemyType::Melee;
@@ -123,7 +135,16 @@ protected:
 	float ChaseSpeed = 600.0f;
 
 private:
+	void UpdateFieldLeash();
+	bool bReturningHome = false;
+	double ReturnStarted = 0;
 	bool bRewardGranted = false;
+	double SlowEnds = 0;
+	double FreezeEnds = 0;
+	float SlowFraction = 0;
+	bool bWasFrozen = false;
+	UPROPERTY() TObjectPtr<class UParticleSystem> FrozenEffectTemplate;
+	UPROPERTY() TObjectPtr<class UParticleSystemComponent> FrozenEffect;
 	void ConfigureForEnemyType();
 	void DrawDetectionRange() const;
 	void ChangeState(EEnemyState NewState);
@@ -150,6 +171,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
 	TObjectPtr<UAnimSequenceBase> LocomotionAnimation;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
+	TObjectPtr<UAnimSequenceBase> MoveAnimation;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
 	TObjectPtr<UAnimSequenceBase> AttackAnimation;
