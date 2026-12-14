@@ -151,7 +151,7 @@ private:
 	bool RequestNavigationMove(const FVector& Destination, float AcceptanceRadius);
 	void InitializeAnimation();
 	void UpdateLocomotionAnimation();
-	void PlayHitAnimation();
+	void PlayHitAnimation(const AActor* Source);
 	void StartDamageFlash();
 	void EndDamageFlash();
 	void SetDamageMaterialParameters(const FLinearColor& Color, float Strength);
@@ -183,6 +183,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
 	TObjectPtr<UAnimSequenceBase> HitAnimation;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> HitBack;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> HitLeft;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> HitRight;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
 	TObjectPtr<UAnimSequenceBase> DeathAnimation;

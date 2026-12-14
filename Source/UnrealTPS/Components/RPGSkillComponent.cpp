@@ -3,6 +3,9 @@
 #include "../Enemy/EnemyCharacter.h"
 #include "../RPG/RPGProgressionComponent.h"
 #include "HealthComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Engine/StaticMesh.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimSequenceBase.h"
@@ -23,6 +26,16 @@ URPGSkillComponent::URPGSkillComponent()
 	NovaAnimation = NovaAnim.Object;
 	DashEffect = DashFX.Object;
 	NovaEffect = NovaFX.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Guard(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Ability_Q"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Blizzard(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Ability_R_InPlace_V2"));
+	BarrierAnimation = Guard.Object;
+	WinterAnimation = Blizzard.Object;
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Ice(TEXT("/Game/RPG/Skills/M_IceMagic"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Plane(TEXT("/Engine/BasicShapes/Plane"));
+	IceMaterial = Ice.Object;
+	ShellMesh = Sphere.Object;
+	FloorMesh = Plane.Object;
 }
 
 const URPGSkillData* URPGSkillComponent::GetSkillData() const { return SkillData ? SkillData.Get() : GetDefault<URPGSkillData>(); }
@@ -43,7 +56,7 @@ bool URPGSkillComponent::TryActivateSlot(int32 Slot)
 {
 	ATPSCharacter* Player = Cast<ATPSCharacter>(GetOwner());
 	if (!Player || !Player->HasAuthority() || !GetWorld() || UGameplayStatics::IsGamePaused(this)) return false;
-	if (Slot < 0 || Slot >= 2) return Reject(TEXT("비어 있는 스킬 슬롯입니다."));
+	if (Slot < 0 || Slot >= int32(ERPGSkill::Count)) return Reject(TEXT("비어 있는 스킬 슬롯입니다."));
 	const ERPGSkill Skill = static_cast<ERPGSkill>(Slot);
 	URPGProgressionComponent* Growth = Player->GetProgression();
 	const int32 Rank = Growth ? Growth->GetSkillRank(Skill) : 0;
@@ -62,7 +75,7 @@ bool URPGSkillComponent::TryActivateSlot(int32 Slot)
 	Damage = Growth->GetStat(ERPGStat::Melee) * Definition->GetDamageMultiplier(Rank);
 	Elapsed = 0;
 	bCasting = true;
-	bNovaReleased = false;
+	bReleased = false;
 	HitActors.Reset();
 	CooldownEnds[Slot] = GetWorld()->GetTimeSeconds() + Definition->GetCooldown(Rank);
 	LastNotice.Empty();
@@ -74,6 +87,8 @@ bool URPGSkillComponent::TryActivateSlot(int32 Slot)
 	// Movement is swept explicitly during the cast; do not also integrate walking this frame.
 	Player->GetCharacterMovement()->DisableMovement();
 	UAnimSequenceBase* Animation = Skill == ERPGSkill::IceDash ? DashAnimation.Get() : NovaAnimation.Get();
+	if (Skill == ERPGSkill::IceBarrier) Animation = BarrierAnimation;
+	if (Skill == ERPGSkill::EternalWinter) Animation = WinterAnimation;
 	if (Animation) Player->PlayCharacterAnimation(Animation, false, FMath::Clamp(Animation->GetPlayLength() / Duration, 1.f, 3.f));
 	if (Skill == ERPGSkill::IceDash && DashEffect)
 		ActiveEffect = UGameplayStatics::SpawnEmitterAttached(DashEffect, Player->GetMesh(), NAME_None, FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::KeepRelativeOffset, true);
@@ -82,9 +97,22 @@ bool URPGSkillComponent::TryActivateSlot(int32 Slot)
 
 void URPGSkillComponent::UpdateSkill(float DeltaTime)
 {
-	if (!bCasting || DeltaTime <= 0) return;
+	if (DeltaTime <= 0 || (!bCasting && Shield <= 0 && !IsWinterActive())) return;
 	ATPSCharacter* Player = Cast<ATPSCharacter>(GetOwner());
-	if (!Player || Player->IsDead() || !Player->bCombatActive) { CancelSkill(); return; }
+	if (!Player || Player->IsDead() || !Player->bCombatActive || Player->IsInSafeArea())
+	{
+		ClearPersistentEffects();
+		CancelSkill();
+		return;
+	}
+	if (Shield > 0 && (ShieldRemaining -= DeltaTime) <= 0) EndBarrier();
+	if (ShieldMaterial)
+	{
+		const FVector Pos = Player->GetActorLocation();
+		ShieldMaterial->SetVectorParameterValue(TEXT("Origin"),FLinearColor(Pos.X,Pos.Y,Pos.Z));
+	}
+	if (IsWinterActive()) UpdateWinter(DeltaTime);
+	if (!bCasting) return;
 	const float StepTime = FMath::Min(DeltaTime, Duration - Elapsed);
 	Elapsed += StepTime;
 	if (ActiveSkill == ERPGSkill::IceDash)
@@ -92,41 +120,137 @@ void URPGSkillComponent::UpdateSkill(float DeltaTime)
 		const FVector Start = Player->GetActorLocation();
 		FHitResult Block;
 		Player->GetCharacterMovement()->SafeMoveUpdatedComponent(DashDirection * Range * StepTime / Duration, Player->GetActorQuat(), true, Block);
-		HitEnemies(Start, Player->GetActorLocation(), 110.f);
+		HitEnemies(Start, Player->GetActorLocation(), 110.f, ActiveSkill, Damage);
 		if (!bCasting) return; // Lethal damage can synchronously finish the combat round.
 		if (Block.bBlockingHit) { CancelSkill(); return; }
 	}
-	else if (!bNovaReleased && Elapsed >= Duration * 0.35f)
+	else if (!bReleased && Elapsed >= Duration * 0.35f)
 	{
-		bNovaReleased = true;
+		bReleased = true;
 		const FVector Center = Player->GetActorLocation();
-		if (NovaEffect) UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), NovaEffect, Center - FVector(0, 0, 85), FRotator::ZeroRotator, FVector(Range / 300.f));
-		HitEnemies(Center, Center, Range);
+		const FVector Ground = Center - FVector(0,0,85);
+		if (ActiveSkill == ERPGSkill::IceBarrier)
+		{
+			EndBarrier();
+			const int32 Rank = Player->GetProgression()->GetSkillRank(ActiveSkill);
+			Shield = Player->GetHealthComponent()->GetMaxHealth() * GetSkillData()->ShieldFraction(Rank);
+			ShieldRemaining = GetSkillData()->BarrierSeconds;
+			ShieldAura = MakeLayer(Center,107.f,0);
+			HitEnemies(Center, Center, Range, ActiveSkill, 0.f);
+		}
+		else if (ActiveSkill == ERPGSkill::EternalWinter)
+		{
+			// Snapshot the origin and power. Movement and later casts do not move this storm.
+			WinterCenter = Center;
+			WinterDamage = Damage;
+			WinterLeft = URPGSkillData::WinterPulses;
+			NextPulse = 0;
+			SnowLayers.Add(MakeLayer(Ground,Range,1));
+			SnowLayers.Add(MakeLayer(Ground,Range,2));
+			SnowLayers.Add(MakeLayer(Ground,Range*.67f,3));
+			UpdateWinter(Elapsed - Duration * .35f);
+		}
+		else
+		{
+			if (NovaEffect) UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), NovaEffect, Ground, FRotator::ZeroRotator, FVector(Range / 300.f));
+			HitEnemies(Center, Center, Range, ActiveSkill, Damage);
+		}
 	}
 	if (bCasting && Elapsed >= Duration - KINDA_SMALL_NUMBER) CancelSkill();
 }
 
-void URPGSkillComponent::HitEnemies(const FVector& Start, const FVector& End, float Radius)
+UStaticMeshComponent* URPGSkillComponent::MakeLayer(FVector Center, float Radius, int32 Layer)
+{
+	if (!IceMaterial || GetNetMode()==NM_DedicatedServer) return nullptr;
+	auto* Visual = NewObject<UStaticMeshComponent>(GetOwner());
+	Visual->SetStaticMesh(Layer==1 ? FloorMesh : ShellMesh);
+	Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Visual->SetGenerateOverlapEvents(false);
+	Visual->SetCanEverAffectNavigation(false);
+	Visual->SetCastShadow(false);
+	Visual->SetTranslucentSortPriority(-2);
+	if (Layer==0) Visual->SetupAttachment(GetOwner()->GetRootComponent());
+	else Visual->SetWorldLocation(Center);
+	Visual->SetWorldScale3D(FVector(Radius/50.f));
+	auto* Mat = UMaterialInstanceDynamic::Create(IceMaterial, Visual);
+	Mat->SetVectorParameterValue(TEXT("Origin"),FLinearColor(Center.X,Center.Y,Center.Z));
+	Mat->SetVectorParameterValue(TEXT("Shape"),FLinearColor(Radius,Layer,0));
+	if (Layer==0) ShieldMaterial = Mat;
+	Visual->SetMaterial(0,Mat);
+	Visual->RegisterComponent();
+	return Visual;
+}
+
+void URPGSkillComponent::EndStorm()
+{
+	WinterLeft = 0;
+	for (UStaticMeshComponent* Layer : SnowLayers) if (IsValid(Layer)) Layer->DestroyComponent();
+	SnowLayers.Reset();
+}
+
+void URPGSkillComponent::EndBarrier()
+{
+	Shield = ShieldRemaining = 0.f;
+	if (IsValid(ShieldAura)) ShieldAura->DestroyComponent();
+	ShieldAura = nullptr;
+	ShieldMaterial = nullptr;
+}
+
+float URPGSkillComponent::AbsorbDamage(float Amount)
+{
+	if (Shield <= 0 || Amount <= 0) return Amount;
+	const float Absorbed = FMath::Min(Shield, Amount);
+	Shield -= Absorbed;
+	if (Shield <= KINDA_SMALL_NUMBER) EndBarrier();
+	return Amount - Absorbed;
+}
+
+void URPGSkillComponent::ClearPersistentEffects()
+{
+	EndBarrier();
+	EndStorm();
+}
+
+void URPGSkillComponent::UpdateWinter(float Step)
+{
+	NextPulse -= Step;
+	while (WinterLeft > 0 && NextPulse <= KINDA_SMALL_NUMBER)
+	{
+		--WinterLeft;
+		NextPulse += FMath::Max(.1f, GetSkillData()->WinterInterval);
+		const float Radius = GetSkillData()->EternalWinter.Range;
+		if (NovaEffect && (WinterLeft == 0 || WinterLeft == URPGSkillData::WinterPulses - 1))
+			UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), NovaEffect, WinterCenter - FVector(0,0,85), FRotator::ZeroRotator, FVector(Radius / 300.f));
+		HitEnemies(WinterCenter, WinterCenter, Radius, ERPGSkill::EternalWinter, WinterDamage);
+	}
+	if (!WinterLeft) EndStorm();
+}
+
+void URPGSkillComponent::HitEnemies(const FVector& Start, const FVector& End, float Radius, ERPGSkill Source, float Amount)
 {
 	ATPSCharacter* Player = CastChecked<ATPSCharacter>(GetOwner());
+	TSet<TWeakObjectPtr<AActor>> PulseHits;
+	auto& Targets = Source == ERPGSkill::IceDash ? HitActors : PulseHits;
 	TArray<FHitResult> Hits;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(RPGSkillHit), false, Player);
 	GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeSphere(Radius), Query);
 	for (const FHitResult& Hit : Hits)
 	{
 		AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(Hit.GetActor());
-		if (!Enemy || Enemy->HealthComponent->IsDead() || HitActors.Contains(Enemy)) continue;
-		if (ActiveSkill == ERPGSkill::FrostNova && FVector::DistSquared(Start, Enemy->GetActorLocation()) > FMath::Square(Radius)) continue;
+		if (!Enemy || Enemy->HealthComponent->IsDead() || Targets.Contains(Enemy) || Enemy->HealthComponent->IsInvulnerable() || Enemy->IsReturningHome()) continue;
+		if (Source != ERPGSkill::IceDash && FVector::DistSquared(Start, Enemy->GetActorLocation()) > FMath::Square(Radius)) continue;
 		FHitResult Obstruction;
 		FCollisionQueryParams SightQuery(SCENE_QUERY_STAT(RPGSkillSight), false, Player);
 		SightQuery.AddIgnoredActor(Enemy);
 		if (GetWorld()->LineTraceSingleByChannel(Obstruction, Start, Enemy->GetActorLocation(), ECC_Visibility, SightQuery)) continue;
-		HitActors.Add(Enemy);
+		Targets.Add(Enemy);
 		// Status first: death cleanup must always win over a status applied by a lethal skill.
-		if (ActiveSkill == ERPGSkill::IceDash) Enemy->ApplySlow(GetSkillData()->SlowFraction, GetSkillData()->SlowDuration);
-		else Enemy->ApplyFreeze(GetSkillData()->FreezeDuration);
-		UGameplayStatics::ApplyDamage(Enemy, Damage, Player->GetController(), Player, nullptr);
-		if (Player->IsDead()) break;
+		if (Source == ERPGSkill::FrostNova || (Source == ERPGSkill::EternalWinter && !WinterLeft))
+			Enemy->ApplyFreeze(GetSkillData()->FreezeDuration);
+		else
+			Enemy->ApplySlow(GetSkillData()->SlowFraction, GetSkillData()->SlowDuration);
+		if (Amount > 0) UGameplayStatics::ApplyDamage(Enemy, Amount, Player->GetController(), Player, nullptr);
+		if (Player->IsDead() || !Player->bCombatActive) break;
 	}
 }
 
@@ -146,4 +270,4 @@ void URPGSkillComponent::CancelSkill()
 		}
 	}
 }
-void URPGSkillComponent::EndPlay(const EEndPlayReason::Type Reason) { CancelSkill(); Super::EndPlay(Reason); }
+void URPGSkillComponent::EndPlay(const EEndPlayReason::Type Reason) { ClearPersistentEffects(); CancelSkill(); Super::EndPlay(Reason); }

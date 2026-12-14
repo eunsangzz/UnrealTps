@@ -33,7 +33,12 @@ void URPGSaveSubsystem::LoadInto(URPGProgressionComponent* Progression)
 			URPGSaveGame* Saved = Cast<URPGSaveGame>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
 			if (Saved && Saved->Version == 1) Saved->Profile.SkillRanks = {0, 0};
 			if (Saved && (Saved->Version == 1 || Saved->Version == 2)) { Saved->Profile.Equipment.Empty(); Saved->Profile.Materials = {0, 0, 0}; }
-			if (!Saved || (Saved->Version != 1 && Saved->Version != 2 && Saved->Version != 3) || !Progression->GetGrowthData()->IsValidProfile(Saved->Profile))
+			// Expand only valid legacy arrays. Preserve rank order and the unspent point balance.
+			if (Saved && Saved->Version >= 1 && Saved->Version <= 3 && Saved->Profile.SkillRanks.Num() == 2)
+				Saved->Profile.SkillRanks.AddZeroed(2);
+			// v1-v4 lack grade, contract, pity and potion fields. Their struct defaults
+			// preserve every existing item's original stats, GUID and enhancement.
+			if (!Saved || Saved->Version < 1 || Saved->Version > URPGSaveGame::CurrentVersion || !Progression->GetGrowthData()->IsValidProfile(Saved->Profile))
 			{
 				bWriteBlocked = true;
 				ReportError(TEXT("Profile is damaged or incompatible. Original save preserved; autosave disabled."));
@@ -41,7 +46,7 @@ void URPGSaveSubsystem::LoadInto(URPGProgressionComponent* Progression)
 			else
 			{
 				CachedProfile = Saved->Profile;
-				if (Saved->Version < 3)
+				if (Saved->Version < URPGSaveGame::CurrentVersion)
 				{
 					const FString BackupSlot = SlotName + FString::Printf(TEXT("_v%d_backup"), Saved->Version);
 					TArray<uint8> OriginalBytes;

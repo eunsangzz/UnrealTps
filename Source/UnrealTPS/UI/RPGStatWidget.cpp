@@ -1,4 +1,7 @@
 #include "RPGStatWidget.h"
+#include "RPGUIStyle.h"
+#include "Components/Image.h"
+#include "Components/ScrollBox.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -18,33 +21,48 @@ TSharedRef<SWidget> URPGStatWidget::RebuildWidget()
 	if (!WidgetTree) WidgetTree = NewObject<UWidgetTree>(this);
 	if (!WidgetTree->RootWidget)
 	{
-		UBorder* Panel = WidgetTree->ConstructWidget<UBorder>();
-		Panel->SetBrushColor(FLinearColor(0.025f, 0.035f, 0.055f, 0.98f));
-		Panel->SetPadding(FMargin(28));
-		WidgetTree->RootWidget = Panel;
+		const URPGUIStyle& UI = URPGUIStyle::Get();
+		UBorder* Panel = UI.MakeWindow(WidgetTree);
+		UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
+		Panel->SetContent(Scroll);
 		UVerticalBox* Rows = WidgetTree->ConstructWidget<UVerticalBox>();
-		Panel->SetContent(Rows);
+		Scroll->AddChild(Rows);
 		Summary = WidgetTree->ConstructWidget<UTextBlock>();
-		FSlateFontInfo SummaryFont = Summary->GetFont();
-		SummaryFont.Size = 22;
-		Summary->SetFont(SummaryFont);
-		Rows->AddChildToVerticalBox(Summary)->SetPadding(FMargin(0, 0, 0, 24));
+		Summary->SetColorAndOpacity(FSlateColor(UI.Gold()));
+		Summary->SetFont(UI.TextFont(19));
+		Summary->SetAutoWrapText(true);
+		Rows->AddChildToVerticalBox(Summary)->SetPadding(FMargin(0, 0, 0, 14));
 		for (int32 Index = 0; Index < 4; ++Index)
 		{
 			UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
-			Rows->AddChildToVerticalBox(Row)->SetPadding(FMargin(0, 8));
+			Rows->AddChildToVerticalBox(Row)->SetPadding(FMargin(0, 4));
+			const FSlateBrush* Symbols[] = { &UI.Heart, &UI.Blade, &UI.Star, &UI.Armor };
+			UImage* Icon = WidgetTree->ConstructWidget<UImage>();
+			Icon->SetBrush(*Symbols[Index]);
+			Row->AddChildToHorizontalBox(Icon)->SetVerticalAlignment(VAlign_Center);
 			UTextBlock* Value = WidgetTree->ConstructWidget<UTextBlock>();
-			FSlateFontInfo ValueFont = Value->GetFont();
-			ValueFont.Size = 22;
-			Value->SetFont(ValueFont);
+			Value->SetAutoWrapText(true);
+			Value->SetFont(UI.TextFont(19));
+			UBorder* Tip = WidgetTree->ConstructWidget<UBorder>();
+			Tip->SetBrush(UI.Slot);
+			Tip->SetPadding(FMargin(14, 10));
+			UTextBlock* TipText = WidgetTree->ConstructWidget<UTextBlock>();
+			TipText->SetFont(UI.TextFont(14));
+			TipText->SetText(FText::FromString(TEXT("괄호 안 숫자는 투자한 스탯 포인트입니다.")));
+			Tip->SetContent(TipText);
+			Value->SetToolTip(Tip);
 			Values.Add(Value);
-			Row->AddChildToHorizontalBox(Value)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			UHorizontalBoxSlot* ValueSlot = Row->AddChildToHorizontalBox(Value);
+			ValueSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			ValueSlot->SetPadding(FMargin(14,0));
+			ValueSlot->SetVerticalAlignment(VAlign_Center);
 			UButton* Button = WidgetTree->ConstructWidget<UButton>();
-			Button->SetBackgroundColor(FLinearColor(0.95f, 0.72f, 0.12f));
+			Button->SetStyle(UI.Plus);
 			Buttons.Add(Button);
 			UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
+			Label->SetFont(UI.TextFont(22));
 			Label->SetText(FText::FromString(TEXT("  +  ")));
-			Label->SetColorAndOpacity(FSlateColor(FLinearColor::Black));
+			Label->SetColorAndOpacity(FSlateColor(UI.Gold()));
 			Button->SetContent(Label);
 			Row->AddChildToHorizontalBox(Button);
 		}
@@ -54,10 +72,12 @@ TSharedRef<SWidget> URPGStatWidget::RebuildWidget()
 		Buttons[3]->OnClicked.AddDynamic(this, &URPGStatWidget::InvestStamina);
 		UButton* CloseButton = WidgetTree->ConstructWidget<UButton>();
 		UTextBlock* CloseText = WidgetTree->ConstructWidget<UTextBlock>();
-		CloseText->SetText(FText::FromString(TEXT("Close  [C / Esc]")));
+		CloseButton->SetStyle(UI.Action);
+		CloseText->SetFont(UI.TextFont(22));
+		CloseText->SetText(FText::FromString(TEXT("닫기  [C / Esc]")));
 		CloseButton->SetContent(CloseText);
 		CloseButton->OnClicked.AddDynamic(this, &URPGStatWidget::Close);
-		Rows->AddChildToVerticalBox(CloseButton)->SetPadding(FMargin(0, 24, 0, 0));
+		Rows->AddChildToVerticalBox(CloseButton)->SetPadding(FMargin(0, 12, 0, 0));
 	}
 	return Super::RebuildWidget();
 }
@@ -78,12 +98,11 @@ void URPGStatWidget::Refresh()
 {
 	if (!Progression || !Summary) return;
 	const FRPGProfile P = Progression->GetProfile();
-	Summary->SetText(FText::FromString(FString::Printf(TEXT("CHARACTER  /  LEVEL %d\nStat points: %d   Skill points: %d\nGold: %lld\nDefense: %.0f   Move speed: +%.1f%%"), P.Level, P.StatPoints, P.SkillPoints, P.Gold, Progression->GetEquipmentBonus(ERPGEquipmentSlot::Armor), Progression->GetEquipmentBonus(ERPGEquipmentSlot::Boots)*100)));
-	const TCHAR* Names[] = {TEXT("Max Health"), TEXT("Melee Attack"), TEXT("Ranged Attack"), TEXT("Max Stamina")};
+	Summary->SetText(FText::FromString(FString::Printf(TEXT("캐릭터   ·   Lv. %d\n스탯 포인트 %d     스킬 포인트 %d     골드 %lld\n방어력 %.0f     이동 속도 +%.1f%%"), P.Level, P.StatPoints, P.SkillPoints, P.Gold, Progression->GetEquipmentBonus(ERPGEquipmentSlot::Armor), Progression->GetEquipmentBonus(ERPGEquipmentSlot::Boots)*100)));
+	const TCHAR* Names[] = {TEXT("최대 체력"), TEXT("근접 공격력"), TEXT("원거리 공격력"), TEXT("최대 스태미나")};
 	for (int32 I = 0; I < Values.Num(); ++I)
 	{
 		Values[I]->SetText(FText::FromString(FString::Printf(TEXT("%s   %.0f  (+%d)"), Names[I], Progression->GetStat(static_cast<ERPGStat>(I)), P.Investments[I])));
-		Values[I]->SetToolTipText(FText::FromString(TEXT("Parentheses show the number of stat points invested.")));
 		Buttons[I]->SetIsEnabled(P.StatPoints > 0);
 	}
 }

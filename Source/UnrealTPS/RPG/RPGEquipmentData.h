@@ -8,6 +8,9 @@ enum class ERPGEquipmentSlot : uint8 { Weapon, Armor, Boots };
 UENUM(BlueprintType)
 enum class ERPGMaterial : uint8 { Ore, Stone, Core };
 
+UENUM(BlueprintType)
+enum class ERPGGrade : uint8 { Common, Fine, Rare, Epic, Legendary };
+
 USTRUCT(BlueprintType)
 struct FRPGEquipmentInstance
 {
@@ -15,6 +18,10 @@ struct FRPGEquipmentInstance
  UPROPERTY(SaveGame, BlueprintReadOnly) FGuid Id;
  UPROPERTY(SaveGame, BlueprintReadOnly) ERPGEquipmentSlot Slot = ERPGEquipmentSlot::Weapon;
  UPROPERTY(SaveGame, BlueprintReadOnly) int32 Enhancement = 0;
+ UPROPERTY(SaveGame, BlueprintReadOnly) ERPGGrade Grade = ERPGGrade::Common;
+ // Graded items have one secondary stat, selected once when awarded.
+ UPROPERTY(SaveGame, BlueprintReadOnly) ERPGEquipmentSlot Secondary = ERPGEquipmentSlot::Weapon;
+ UPROPERTY(SaveGame, BlueprintReadOnly) bool bGuardian = false;
  UPROPERTY(SaveGame, BlueprintReadOnly) int32 Failures = 0;
  UPROPERTY(SaveGame, BlueprintReadOnly) bool bEquipped = false;
 };
@@ -40,6 +47,21 @@ public:
  UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Enhancement", meta=(ClampMin="1")) int32 StonesPerTargetLevel = 1;
  UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Enhancement", meta=(ClampMin="1")) int32 FinalCoreCost = 1;
  float Bonus(ERPGEquipmentSlot Slot, int32 Level) const;
+ float ItemBonus(const FRPGEquipmentInstance& Item, ERPGEquipmentSlot Stat, int32 Plus=0) const;
+ static FString GradeName(ERPGGrade Grade);
+ static FLinearColor GradeColor(ERPGGrade Grade);
+ static FString ItemName(const FRPGEquipmentInstance& Item);
+ FString ItemStats(const FRPGEquipmentInstance& Item) const;
+ static int32 SalePrice(const FRPGEquipmentInstance& Item);
+ static ERPGGrade RollGrade(int32 Level, bool bGuardian, int32 Roll);
+ static constexpr int32 GuaranteedKill = 4;
+ static constexpr int32 ContractGoal = 5;
+ static constexpr int32 PotionLimit = 10;
+ static constexpr int32 StonePrice = 40;
+ static constexpr int32 BrewPrice = 15;
+ // Alternative to the normal probability roll. Costs are based on the target rank.
+ static int32 EmberCost(int32 Target) { return Target>=4 && Target<=6 ? Target-1 : Target==10 ? 6 : 0; }
+ static int32 StarCost(int32 Target) { return Target>=7 && Target<=9 ? Target-4 : Target==10 ? 6 : 0; }
  static int32 Chance(const FRPGEquipmentInstance& Item);
  static bool IsValidInventory(const TArray<FRPGEquipmentInstance>& Items, const TArray<int32>& Materials);
  static FString SlotName(ERPGEquipmentSlot Slot);

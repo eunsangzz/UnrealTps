@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "HealthComponent.h"
+#include "RPGSkillComponent.h"
+#include "../Enemy/EnemyCharacter.h"
 #include "../Character/TPSCharacter.h"
 #include "../RPG/RPGProgressionComponent.h"
 #include "../RPG/RPGPlayerController.h"
@@ -37,6 +39,11 @@ float UHealthComponent::TakeDamage(float DamageAmount, AController* InstigatedBy
 		const AActor* Source = InstigatedBy && InstigatedBy->GetPawn() ? InstigatedBy->GetPawn() : DamageCauser;
 		if (Mode->IsSafePosition(GetOwner()->GetActorLocation()) || (Source && Mode->IsSafePosition(Source->GetActorLocation()))) return 0.f;
 	}
+	if (bIsInvulnerable && !bIsDead && FMath::IsFinite(DamageAmount) && DamageAmount > 0 &&
+		(Cast<AEnemyCharacter>(DamageCauser) || (InstigatedBy && Cast<AEnemyCharacter>(InstigatedBy->GetPawn()))))
+	{
+		if (auto* Player = Cast<ATPSCharacter>(GetOwner())) Player->TryPerfectDodge();
+	}
 	if (bIsDead || bIsInvulnerable || DamageAmount <= 0.0f)
 	{
 		return 0.0f;
@@ -47,6 +54,7 @@ float UHealthComponent::TakeDamage(float DamageAmount, AController* InstigatedBy
 	{
 	 if (auto* Growth = Player->GetProgression()) { DamageAmount *= 100.f / (100.f + Growth->GetEquipmentBonus(ERPGEquipmentSlot::Armor)); Growth->MarkCombat(); }
 	 if (auto* PC = Cast<ARPGPlayerController>(Player->GetController())) { PC->CancelMining(); PC->CloseMenus(); }
+	 DamageAmount = Player->GetSkills()->AbsorbDamage(DamageAmount);
 	}
 	const float PreviousHealth = CurrentHealth;
 	CurrentHealth = FMath::Clamp(CurrentHealth - DamageAmount, 0.0f, MaxHealth);
@@ -57,8 +65,11 @@ float UHealthComponent::TakeDamage(float DamageAmount, AController* InstigatedBy
 		return 0.0f;
 	}
 
-	if (auto* Attacker = InstigatedBy ? Cast<ATPSCharacter>(InstigatedBy->GetPawn()) : nullptr)
-	 if (Attacker->GetProgression()) Attacker->GetProgression()->MarkCombat();
+	if (auto* Attacker = Cast<ATPSCharacter>(InstigatedBy && InstigatedBy->GetPawn() ? InstigatedBy->GetPawn() : DamageCauser))
+	{
+		if (Attacker->GetProgression()) Attacker->GetProgression()->MarkCombat();
+		if (auto* Enemy = Cast<AEnemyCharacter>(GetOwner())) Attacker->ConfirmImpact(Enemy, AppliedDamage);
+	}
 	OnDamaged.Broadcast(this, AppliedDamage, InstigatedBy, DamageCauser);
 	OnHealthChanged.Broadcast(this, CurrentHealth, MaxHealth, -AppliedDamage, DamageCauser);
 

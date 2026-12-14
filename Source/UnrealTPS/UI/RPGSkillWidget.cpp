@@ -1,4 +1,8 @@
 #include "RPGSkillWidget.h"
+#include "RPGUIStyle.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -18,9 +22,7 @@ namespace
 UTextBlock* MakeSkillText(UWidgetTree* Tree, int32 Size)
 {
 	UTextBlock* Text = Tree->ConstructWidget<UTextBlock>();
-	FSlateFontInfo Font = Text->GetFont();
-	Font.Size = Size;
-	Text->SetFont(Font);
+	Text->SetFont(URPGUIStyle::Get().TextFont(Size));
 	Text->SetAutoWrapText(true);
 	return Text;
 }
@@ -32,43 +34,63 @@ TSharedRef<SWidget> URPGSkillWidget::RebuildWidget()
 	if (!WidgetTree) WidgetTree = NewObject<UWidgetTree>(this);
 	if (!WidgetTree->RootWidget)
 	{
-		UBorder* Panel = WidgetTree->ConstructWidget<UBorder>();
-		Panel->SetBrushColor(FLinearColor(0.015f, 0.04f, 0.075f, 0.98f));
-		Panel->SetPadding(FMargin(24));
-		WidgetTree->RootWidget = Panel;
+		const URPGUIStyle& UI = URPGUIStyle::Get();
+		UBorder* Panel = UI.MakeWindow(WidgetTree);
 		UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
 		Panel->SetContent(Scroll);
 		UVerticalBox* Rows = WidgetTree->ConstructWidget<UVerticalBox>();
 		Scroll->AddChild(Rows);
-		Header = MakeSkillText(WidgetTree, 24);
+		Header = MakeSkillText(WidgetTree, 22);
+		Header->SetColorAndOpacity(FSlateColor(UI.Gold()));
 		Rows->AddChildToVerticalBox(Header)->SetPadding(FMargin(0, 0, 0, 16));
-		for (int32 Index = 0; Index < 2; ++Index)
+		UHorizontalBox* Pair = nullptr;
+		for (int32 Index = 0; Index < int32(ERPGSkill::Count); ++Index)
 		{
+			if (Index % 2 == 0)
+			{
+				Pair = WidgetTree->ConstructWidget<UHorizontalBox>();
+				Rows->AddChildToVerticalBox(Pair)->SetPadding(FMargin(0,0,0,14));
+			}
 			UBorder* Card = WidgetTree->ConstructWidget<UBorder>();
-			Card->SetBrushColor(FLinearColor(0.06f, 0.12f, 0.19f));
+			Card->SetBrush(UI.Slot);
+			Card->SetBrushColor(FLinearColor(.72f,.84f,1.f));
 			Card->SetPadding(FMargin(18));
-			Rows->AddChildToVerticalBox(Card)->SetPadding(FMargin(0, 0, 0, 14));
+			UHorizontalBoxSlot* Cell = Pair->AddChildToHorizontalBox(Card);
+			Cell->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			Cell->SetPadding(Index % 2 ? FMargin(7,0,0,0) : FMargin(0,0,7,0));
 			UVerticalBox* Contents = WidgetTree->ConstructWidget<UVerticalBox>();
 			Card->SetContent(Contents);
-			UTextBlock* Text = MakeSkillText(WidgetTree, 20);
+			UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+			UVerticalBoxSlot* Body = Contents->AddChildToVerticalBox(Row);
+			Body->SetPadding(FMargin(0,0,0,12));
+			Body->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			UImage* Icon = WidgetTree->ConstructWidget<UImage>();
+			Icon->SetBrush(UI.SkillIcon(Index));
+			Row->AddChildToHorizontalBox(Icon)->SetVerticalAlignment(VAlign_Top);
+			UTextBlock* Text = MakeSkillText(WidgetTree, 16);
 			Details.Add(Text);
-			Contents->AddChildToVerticalBox(Text)->SetPadding(FMargin(0, 0, 0, 12));
+			UHorizontalBoxSlot* Info = Row->AddChildToHorizontalBox(Text);
+			Info->SetPadding(FMargin(16,0,0,0));
+			Info->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 			UButton* Button = WidgetTree->ConstructWidget<UButton>();
-			Button->SetBackgroundColor(FLinearColor(0.15f, 0.72f, 0.95f));
+			Button->SetStyle(UI.Action);
 			Buttons.Add(Button);
 			UTextBlock* Label = MakeSkillText(WidgetTree, 20);
-			Label->SetColorAndOpacity(FSlateColor(FLinearColor::Black));
+			Label->SetColorAndOpacity(FSlateColor(UI.Gold()));
 			ButtonLabels.Add(Label);
 			Button->SetContent(Label);
 			Contents->AddChildToVerticalBox(Button);
 		}
 		Buttons[0]->OnClicked.AddDynamic(this, &URPGSkillWidget::UpgradeDash);
 		Buttons[1]->OnClicked.AddDynamic(this, &URPGSkillWidget::UpgradeNova);
+		Buttons[2]->OnClicked.AddDynamic(this, &URPGSkillWidget::UpgradeBarrier);
+		Buttons[3]->OnClicked.AddDynamic(this, &URPGSkillWidget::UpgradeWinter);
 		UTextBlock* Hint = MakeSkillText(WidgetTree, 18);
-		Hint->SetText(FText::FromString(TEXT("3 · 4 : 빈 슬롯    F : 상호작용\n스킬은 스태미나를 소모하지 않습니다. 습득·강화는 즉시 저장됩니다.")));
+		Hint->SetText(FText::FromString(TEXT("1~4  스킬 사용     ·     스킬은 스태미나를 소모하지 않습니다. 습득·강화는 즉시 저장됩니다.")));
 		Rows->AddChildToVerticalBox(Hint)->SetPadding(FMargin(0, 0, 0, 12));
 		UButton* CloseButton = WidgetTree->ConstructWidget<UButton>();
-		UTextBlock* Label = MakeSkillText(WidgetTree, 20);
+		CloseButton->SetStyle(UI.Action);
+		UTextBlock* Label = MakeSkillText(WidgetTree, 18);
 		Label->SetText(FText::FromString(TEXT("닫기  [K / Esc]     스탯창  [C]")));
 		CloseButton->SetContent(Label);
 		CloseButton->OnClicked.AddDynamic(this, &URPGSkillWidget::Close);
@@ -94,16 +116,22 @@ void URPGSkillWidget::Refresh()
 	ATPSCharacter* Player = Cast<ATPSCharacter>(GetOwningPlayerPawn());
 	const URPGSkillData* Data = Player ? Player->GetSkills()->GetSkillData() : GetDefault<URPGSkillData>();
 	const int32 Points = Progression->GetProfile().SkillPoints;
-	Header->SetText(FText::FromString(FString::Printf(TEXT("얼음 스킬  |  보유 스킬포인트 %d\n각 스킬 최대 3단계 · 습득 / 강화 비용 1포인트"), Points)));
+	Header->SetText(FText::FromString(FString::Printf(TEXT("얼음 스킬    |    보유 포인트 %d      ·      최대 3단계    /    습득·강화 1포인트"), Points)));
 	for (int32 I = 0; I < Details.Num(); ++I)
 	{
 		const ERPGSkill Skill = static_cast<ERPGSkill>(I);
 		const FRPGSkillDefinition& Def = *Data->Find(Skill);
 		const int32 Rank = Progression->GetSkillRank(Skill);
 		const int32 PreviewRank = FMath::Max(1, Rank);
-		FString Text = FString::Printf(TEXT("[%d] %s   %d / 3\n%s\n피해: 근접공격력 × %.1f   재사용: %.1f초"), I + 1, *Def.Name.ToString(), Rank,
-			*Def.Description.ToString(), Def.GetDamageMultiplier(PreviewRank), Def.GetCooldown(PreviewRank));
-		if (Rank > 0 && Rank < 3) Text += FString::Printf(TEXT("\n다음 단계: 피해 × %.1f / 재사용 %.1f초"), Def.GetDamageMultiplier(Rank + 1), Def.GetCooldown(Rank + 1));
+		auto Stats = [&](int32 Level)
+		{
+			FString Power = Skill == ERPGSkill::IceBarrier
+				? FString::Printf(TEXT("최대 체력 %.0f%% 흡수"), Data->ShieldFraction(Level)*100.f)
+				: FString::Printf(TEXT("%s × %.2f"), Skill == ERPGSkill::EternalWinter ? TEXT("회당 공격력") : TEXT("근접 공격력"), Def.GetDamageMultiplier(Level));
+			return Power + FString::Printf(TEXT("    /    재사용 %.1f초"), Def.GetCooldown(Level));
+		};
+		FString Text = FString::Printf(TEXT("[%d] %s   %d / 3\n%s\n%s"), I+1, *Def.Name.ToString(), Rank, *Def.Description.ToString(), *Stats(PreviewRank));
+		if (Rank > 0 && Rank < 3) Text += TEXT("\n다음 단계   ") + Stats(Rank+1);
 		Details[I]->SetText(FText::FromString(Text));
 		Buttons[I]->SetIsEnabled(Points > 0 && Rank < 3);
 		ButtonLabels[I]->SetText(FText::FromString(Rank == 3 ? TEXT("최대 강화 완료") : Points == 0 ? TEXT("스킬포인트 부족 · 레벨업으로 획득") : Rank == 0 ? TEXT("습득  ·  1포인트") : TEXT("강화  ·  1포인트")));
@@ -111,6 +139,8 @@ void URPGSkillWidget::Refresh()
 }
 void URPGSkillWidget::UpgradeDash() { if (Progression) Progression->LearnOrUpgradeSkill(ERPGSkill::IceDash); }
 void URPGSkillWidget::UpgradeNova() { if (Progression) Progression->LearnOrUpgradeSkill(ERPGSkill::FrostNova); }
+void URPGSkillWidget::UpgradeBarrier() { if (Progression) Progression->LearnOrUpgradeSkill(ERPGSkill::IceBarrier); }
+void URPGSkillWidget::UpgradeWinter() { if (Progression) Progression->LearnOrUpgradeSkill(ERPGSkill::EternalWinter); }
 void URPGSkillWidget::Close() { if (ARPGPlayerController* PC = Cast<ARPGPlayerController>(GetOwningPlayer())) PC->CloseMenus(); }
 FReply URPGSkillWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {

@@ -23,5 +23,7 @@ private:
 	UFUNCTION() void Refresh();
 	UFUNCTION() void UpgradeDash();
 	UFUNCTION() void UpgradeNova();
+	UFUNCTION() void UpgradeBarrier();
+	UFUNCTION() void UpgradeWinter();
 	UFUNCTION() void Close();
 };

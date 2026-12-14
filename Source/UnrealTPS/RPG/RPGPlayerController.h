@@ -10,6 +10,9 @@ class UNREALTPS_API ARPGPlayerController : public APlayerController
 	GENERATED_BODY()
 public:
 	void ToggleStats();
+	void OpenTownService(class ARPGTownNPC* NPC);
+	ARPGTownNPC* GetTownService() const;
+	void DrinkPotion();
  void ToggleEquipment();
  void ToggleInventory();
  void OpenBlacksmith(class ARPGEquipmentActor* NPC);
@@ -34,6 +37,7 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 private:
 	UPROPERTY() TObjectPtr<class UUserWidget> ActiveMenu;
+	TWeakObjectPtr<ARPGTownNPC> TownService;
 	void OpenMenu(TSubclassOf<class UUserWidget> MenuClass, FVector2D Size);
 	void ActivateSlot(int32 Slot);
  void ToggleLiveMenu(int32 Kind);

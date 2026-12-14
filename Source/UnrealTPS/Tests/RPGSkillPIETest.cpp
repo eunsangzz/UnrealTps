@@ -58,6 +58,10 @@ bool FRPGSkillPIEVerify::Update()
 		Test->TestEqual(TEXT("UI learns and upgrades dash"), Growth->GetSkillRank(ERPGSkill::IceDash), 2);
 		Test->TestEqual(TEXT("UI learns nova"), Growth->GetSkillRank(ERPGSkill::FrostNova), 1);
 		Test->TestEqual(TEXT("UI spends exactly three points"), Growth->GetProfile().SkillPoints, 1);
+		Test->TestEqual(TEXT("Four upgrade controls"), Widget->Buttons.Num(),4);
+		Growth->GrantExperience(300);
+		Widget->Buttons[2]->OnClicked.Broadcast();
+		Widget->Buttons[3]->OnClicked.Broadcast();
 		Test->TestTrue(TEXT("Next rank preview present"), Widget->Details[0]->GetText().ToString().Contains(TEXT("다음 단계")));
 		return true;
 	}
@@ -110,10 +114,9 @@ bool FRPGSkillPIEVerify::Update()
 	{
 		Test->TestEqual(TEXT("Dash rank survives new PIE session"), Growth->GetSkillRank(ERPGSkill::IceDash), 2);
 		Test->TestEqual(TEXT("Nova rank survives new PIE session"), Growth->GetSkillRank(ERPGSkill::FrostNova), 1);
-		Test->TestEqual(TEXT("Spent skill points restored"), Growth->GetProfile().SkillPoints, 1);
-		PC->ActivateSkill3();
-		PC->ActivateSkill4();
-		Test->TestFalse(TEXT("Empty slots cannot start casting"), Skills->IsCasting());
+		Test->TestEqual(TEXT("Spent skill points restored"), Growth->GetProfile().SkillPoints, 0);
+		Test->TestEqual(TEXT("Barrier persisted"), Growth->GetSkillRank(ERPGSkill::IceBarrier), 1);
+		Test->TestEqual(TEXT("Winter persisted"), Growth->GetSkillRank(ERPGSkill::EternalWinter), 1);
 		PC->Interact();
 		Test->TestFalse(TEXT("F does not trigger a skill"), Skills->IsCasting());
 		return true;

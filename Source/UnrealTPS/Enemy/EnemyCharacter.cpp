@@ -350,8 +350,8 @@ void AEnemyCharacter::GrantDeathRewards(AController* InstigatedBy)
   if (InstigatedBy && InstigatedBy->IsPlayerController())
    if (ARPGPlayerState* State = InstigatedBy->GetPlayerState<ARPGPlayerState>())
     {
-     State->Progression->GrantRewards(ExperienceReward, GoldReward);
-     if (FieldRegion && FMath::RandHelper(100) < State->Progression->GetEquipmentData()->StoneDropPercent) State->Progression->GrantMaterial(ERPGMaterial::Stone,1);
+     if (FieldRegion) State->Progression->GrantFieldVictory(EnemyLevel,ExperienceReward,GoldReward);
+     else State->Progression->GrantRewards(ExperienceReward,GoldReward);
     }
  }
 }
@@ -368,7 +368,7 @@ void AEnemyCharacter::HandleDamaged(UHealthComponent* Component, float DamageAmo
 		}
 
 		StartDamageFlash();
-		PlayHitAnimation();
+		PlayHitAnimation(Aggressor);
 	}
 }
 
@@ -402,6 +402,7 @@ void AEnemyCharacter::SetDamageMaterialParameters(const FLinearColor& Color, flo
 	{
 		for (int32 MaterialIndex = 0; MaterialIndex < EnemyMesh->GetNumMaterials(); ++MaterialIndex)
 		{
+			if (!EnemyMesh->GetMaterial(MaterialIndex)) continue;
 			if (UMaterialInstanceDynamic* Material = EnemyMesh->CreateAndSetMaterialInstanceDynamic(MaterialIndex))
 			{
 				DamageMaterials.Add(Material);
@@ -511,9 +512,16 @@ void AEnemyCharacter::PlayAttackAnimation()
 	PlayActionAnimation(AttackAnimation, true);
 }
 
-void AEnemyCharacter::PlayHitAnimation()
+void AEnemyCharacter::PlayHitAnimation(const AActor* Source)
 {
-	PlayActionAnimation(HitAnimation, true);
+	UAnimSequenceBase* Reaction = HitAnimation;
+	if (Source && HitLeft && HitRight && HitBack)
+	{
+		const FVector Local = GetActorQuat().UnrotateVector(Source->GetActorLocation() - GetActorLocation());
+		if (FMath::Abs(Local.Y) > FMath::Abs(Local.X)) Reaction = Local.Y > 0 ? HitRight : HitLeft;
+		else if (Local.X < 0) Reaction = HitBack;
+	}
+	PlayActionAnimation(Reaction, true);
 }
 
 void AEnemyCharacter::PlayDeathAnimation()
@@ -608,6 +616,12 @@ AMeleeEnemyCharacter::AMeleeEnemyCharacter()
 	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> MinionHit(
 		TEXT("/Game/ParagonMinions/Characters/Minions/Down_Minions/Animations/Melee/HitReact_Front.HitReact_Front"));
 	HitAnimation = MinionHit.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> ReactBack(TEXT("/Game/ParagonMinions/Characters/Minions/Down_Minions/Animations/Melee/HitReact_Back"));
+	HitBack = ReactBack.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> ReactLeft(TEXT("/Game/ParagonMinions/Characters/Minions/Down_Minions/Animations/Melee/HitReact_Left"));
+	HitLeft = ReactLeft.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> ReactRight(TEXT("/Game/ParagonMinions/Characters/Minions/Down_Minions/Animations/Melee/HitReact_Right"));
+	HitRight = ReactRight.Object;
 
 	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> MinionDeath(
 		TEXT("/Game/ParagonMinions/Characters/Minions/Down_Minions/Animations/Melee/Death_A.Death_A"));
@@ -644,6 +658,12 @@ ARangedEnemyCharacter::ARangedEnemyCharacter()
 	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> WraithHit(
 		TEXT("/Game/ParagonWraith/Characters/Heroes/Wraith/Animations/HitReact_Front.HitReact_Front"));
 	HitAnimation = WraithHit.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> ReactBack(TEXT("/Game/ParagonWraith/Characters/Heroes/Wraith/Animations/HitReact_Back"));
+	HitBack = ReactBack.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> ReactLeft(TEXT("/Game/ParagonWraith/Characters/Heroes/Wraith/Animations/HitReact_Left"));
+	HitLeft = ReactLeft.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> ReactRight(TEXT("/Game/ParagonWraith/Characters/Heroes/Wraith/Animations/HitReact_Right"));
+	HitRight = ReactRight.Object;
 
 	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> WraithDeath(
 		TEXT("/Game/ParagonWraith/Characters/Heroes/Wraith/Animations/Death_Forward.Death_Forward"));

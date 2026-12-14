@@ -25,6 +25,8 @@ public:
 	bool IsEnraged() const;
 	bool GrantedFirstReward() const { return bFirstReward; }
 	FString GetPatternText() const;
+	float GetWarningProgress() const;
+	bool IsAimLocked() const;
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
@@ -33,6 +35,7 @@ private:
 	friend class FGuardianCombatProbe;
 	friend class FGuardianVisualStep;
 	friend class FGuardianLeapTest;
+	bool FindLanding(FVector& OutLanding) const;
 	bool StartLeap();
 	void TickLeap(float DeltaTime);
 	void ResetLeap(bool ReturnToStart);
@@ -47,13 +50,26 @@ private:
 	void FinishAttack();
 	void TryHit(const FVector& From, const FVector& To);
 	void UpdateTelegraph();
-	void PlayMotion(class UAnimSequenceBase* Animation, bool Loop);
+	void TickPattern(float DeltaTime);
+	void UpdateMotion();
+	void UpdateFootwork();
+	float ComboInterval() const;
+	float LockTime() const;
+	FVector2D AttackDimensions() const;
+	float MeasureChargePath() const;
 	void Impact(const FVector& Position);
 	void TurnToward(const FVector& Direction, float DeltaTime, float TurnRate=0.f);
 	float GetRecoveryDuration() const { return bAttackEnraged ? .65f : .9f; }
 	UFUNCTION() void OnBossDamaged(class UHealthComponent* Component, float Amount, AController* InstigatorController, AActor* Causer);
 	UPROPERTY() TObjectPtr<class UInstancedStaticMeshComponent> Telegraph;
-	UPROPERTY() TObjectPtr<class UMaterialInterface> TelegraphMaterial;
+	UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> TelegraphMaterial;
+	UPROPERTY(Transient) TObjectPtr<class UTPSLayeredAnimInstance> Motion;
+	UPROPERTY() TObjectPtr<class UAnimSequenceBase> SweepAnimation;
+	UPROPERTY() TObjectPtr<class UAnimSequenceBase> BraceAnimation;
+	UPROPERTY() TObjectPtr<class UAnimSequenceBase> SprintAnimation;
+	UPROPERTY() TObjectPtr<class UAnimSequenceBase> StepLeft;
+	UPROPERTY() TObjectPtr<class UAnimSequenceBase> StepRight;
+	UPROPERTY() TObjectPtr<class UAnimSequenceBase> StepBack;
 	UPROPERTY() TObjectPtr<class UParticleSystem> ImpactFX;
 	UPROPERTY() TObjectPtr<class USoundBase> ImpactSound;
 	UPROPERTY() TObjectPtr<class UAnimSequenceBase> ShockAnimation;
@@ -67,6 +83,9 @@ private:
 	float PhaseTime = 0;
 	float WarningDuration = 0;
 	float ChargeRemaining = 0;
+	float ChargeReach = 0;
+	float RecoveryDuration = 0;
+	bool bLeapLanded = false;
 	// Snapshot per attack: phase changes cannot alter a warning that is already on the floor.
 	float AttackRangeScale = 1.f;
 	float AttackChargeSpeed = 1350.f;

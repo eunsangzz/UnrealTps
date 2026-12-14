@@ -12,11 +12,15 @@ class UNREALTPS_API UTPSLayeredAnimInstance : public UAnimInstance
 	GENERATED_BODY()
 public:
 	UTPSLayeredAnimInstance();
-	void PlaySequence(UAnimSequenceBase* Sequence, bool bLoop, float Rate = 1.f, bool bRestart = true);
+	void PlaySequence(UAnimSequenceBase* Sequence, bool bLoop, float Rate = 1.f, bool bRestart = true, float BlendSeconds = .12f);
+	void PlayJog(UAnimSequenceBase* Forward, const FVector& LocalVelocity, float Rate);
+	// Sample a non-looping clip using the combat clock, including pauses and skipped frames.
+	void SampleSequence(UAnimSequenceBase* Sequence, float Fraction, float BlendSeconds = .12f);
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
 	virtual void DestroyAnimInstanceProxy(FAnimInstanceProxy* Proxy) override;
 	float GetLowerBodyWeight() const { return LowerBodyWeight; }
+	void HoldContact(float Seconds) { ContactHold = Seconds; }
 	float GetActionTime() const { return ActionTime; }
 	UAnimSequenceBase* GetCurrentSequence() const { return CurrentSequence; }
 private:
@@ -25,6 +29,10 @@ private:
 	UPROPERTY() TObjectPtr<UAnimSequenceBase> WalkBackward;
 	UPROPERTY() TObjectPtr<UAnimSequenceBase> WalkLeft;
 	UPROPERTY() TObjectPtr<UAnimSequenceBase> WalkRight;
+	float BlendDuration = 0.f;
+	float BlendElapsed = 0.f;
+	bool bCapturePose = false;
+	float ContactHold = 0.f;
 	float ActionTime = 0.f;
 	float WalkPhase = 0.f;
 	float PlayRate = 1.f;

@@ -1,7 +1,8 @@
 #include "RuinsGuardian.h"
 #include "AIController.h"
 #include "Animation/AnimSequenceBase.h"
-#include "Animation/AnimSingleNodeInstance.h"
+#include "../Character/TPSLayeredAnimInstance.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -35,7 +36,15 @@ ARuinsGuardian::ARuinsGuardian()
 	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Idle(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Idle_A"));
 	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Run(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Run_Forward"));
 	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Slam(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Attack_01_A"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Shock(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Attack_06_A"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Shock(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Attack_02_A"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Sweep(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Attack_04_A"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Brace(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Attack_05_A"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Sprint(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Sprint_Forward"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Left(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Jog_Left_A"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Right(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Jog_Right_A"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Back(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Jog_Bwd_A"));
+	StepLeft = Left.Object; StepRight = Right.Object; StepBack = Back.Object;
+	SweepAnimation = Sweep.Object; BraceAnimation = Brace.Object; SprintAnimation = Sprint.Object;
 	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Death(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/Melee_Death_Fwd_01_A"));
 	LocomotionAnimation = Idle.Object; MoveAnimation = Run.Object;
 	AttackAnimation = Slam.Object; ShockAnimation = Shock.Object; DeathAnimation = Death.Object;
@@ -49,21 +58,21 @@ ARuinsGuardian::ARuinsGuardian()
 	Telegraph->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Telegraph->SetCanEverAffectNavigation(false);
 	Telegraph->SetCastShadow(false);
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube"));
-	Telegraph->SetStaticMesh(Cube.Object);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Plane(TEXT("/Engine/BasicShapes/Plane"));
+	Telegraph->SetStaticMesh(Plane.Object);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Warning(TEXT("/Game/RPG/Boss/M_GuardianWarning"));
+	Telegraph->SetMaterial(0, Warning.Object);
 }
 void ARuinsGuardian::BeginPlay()
 {
 	Super::BeginPlay();
 	HealthComponent->SetInvulnerable(true);
-	TelegraphMaterial = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/RPG/Boss/M_Telegraph.M_Telegraph"));
-	if (TelegraphMaterial) Telegraph->SetMaterial(0,TelegraphMaterial);
+	TelegraphMaterial = Telegraph->CreateDynamicMaterialInstance(0);
+	GetMesh()->SetAnimInstanceClass(UTPSLayeredAnimInstance::StaticClass());
+	Motion = CastChecked<UTPSLayeredAnimInstance>(GetMesh()->GetAnimInstance());
+	Motion->PlaySequence(LocomotionAnimation, true);
 	ImpactSound = LoadObject<USoundBase>(nullptr,TEXT("/Game/RPG/Boss/S_GuardianImpact.S_GuardianImpact"));
 	HealthComponent->OnDamaged.AddDynamic(this,&ARuinsGuardian::OnBossDamaged);
-}
-void ARuinsGuardian::PlayMotion(UAnimSequenceBase* Animation, bool Loop)
-{
-	if (Animation) GetMesh()->PlayAnimation(Animation,Loop);
 }
 void ARuinsGuardian::EndPlay(const EEndPlayReason::Type Reason)
 {
@@ -85,7 +94,6 @@ void ARuinsGuardian::Activate(ATPSCharacter* Player)
 	Target = Player;
 	HealthComponent->SetInvulnerable(false);
 	BeginObservation();
-	PlayMotion(MoveAnimation,true);
 }
 void ARuinsGuardian::AbortEncounter()
 {
@@ -104,7 +112,7 @@ void ARuinsGuardian::AbortEncounter()
 	{
 		Phase = EGuardianPhase::Dormant;
 		HealthComponent->SetInvulnerable(true);
-		PlayMotion(LocomotionAnimation,true);
+		Motion->PlaySequence(LocomotionAnimation, true, 1.f, false);
 	}
 }
 void ARuinsGuardian::ApplyFreeze(float Duration)
@@ -127,8 +135,7 @@ void ARuinsGuardian::GrantDeathRewards(AController* InstigatedBy)
 	AController* Credit = InstigatedBy ? InstigatedBy : (Target.IsValid() ? Target->GetController() : nullptr);
 	if (ARPGPlayerState* PS = Credit ? Credit->GetPlayerState<ARPGPlayerState>() : nullptr)
 		{
-  bFirstReward = PS->Progression->GrantGuardianVictory();
-  if (FMath::RandHelper(100) < PS->Progression->GetEquipmentData()->CoreDropPercent) PS->Progression->GrantMaterial(ERPGMaterial::Core,1);
+  bFirstReward = PS->Progression->GrantGuardianLoot();
  }
 }
 void ARuinsGuardian::BeginAttack(EGuardianAttack NextAttack)
@@ -139,7 +146,7 @@ void ARuinsGuardian::BeginAttack(EGuardianAttack NextAttack)
 	bAttackEnraged=IsEnraged();
 	AttackRangeScale=bAttackEnraged ? 1.2f : 1.f;
 	AttackChargeSpeed=bAttackEnraged ? 1650.f : 1350.f;
-	WarningDuration = (Attack == EGuardianAttack::Slam ? .8f : Attack == EGuardianAttack::Charge ? 1.f : 1.2f) * (bAttackEnraged ? .8f : 1.f);
+	WarningDuration = (Attack == EGuardianAttack::Charge ? 1.f : 1.2f) * (bAttackEnraged ? .8f : 1.f);
 	PhaseTime = WarningDuration;
 	AttackOrigin = GetActorLocation();
 	AttackDirection = GetActorForwardVector().GetSafeNormal2D();
@@ -147,16 +154,13 @@ void ARuinsGuardian::BeginAttack(EGuardianAttack NextAttack)
 	++PatternCount;
 	GetCharacterMovement()->StopMovementImmediately();
 	ConsumeMovementInputVector();
+	if (Attack == EGuardianAttack::Charge) ChargeReach = MeasureChargePath();
 	if (Attack==EGuardianAttack::LeapSlam)
 	{
 		WarningDuration=PhaseTime=.8f;
 		LeapCooldown=14.f;
 		LeapMeshLocation=GetMesh()->GetRelativeLocation();
-		Telegraph->ClearInstances();
-		PlayMotion(ShockAnimation,false);
-		if (ShockAnimation && GetMesh()->GetSingleNodeInstance())
-			GetMesh()->GetSingleNodeInstance()->SetPlayRate(ShockAnimation->GetPlayLength()*.35f/.8f);
-		return;
+		bLeapLanded = false;
 	}
 	if (bComboActive)
 	{
@@ -165,14 +169,7 @@ void ARuinsGuardian::BeginAttack(EGuardianAttack NextAttack)
 		BeginComboStrike();
 		return;
 	}
-	if (Attack==EGuardianAttack::Charge) PlayMotion(LocomotionAnimation,true);
-	else
-	{
-		UAnimSequenceBase* Motion=Attack==EGuardianAttack::Shockwave ? ShockAnimation : AttackAnimation;
-		PlayMotion(Motion,false);
-		if (Motion && GetMesh()->GetSingleNodeInstance())
-			GetMesh()->GetSingleNodeInstance()->SetPlayRate(Motion->GetPlayLength()*.35f/WarningDuration);
-	}
+	UpdateMotion();
 	UpdateTelegraph();
 }
 void ARuinsGuardian::FinishAttack()
@@ -181,7 +178,8 @@ void ARuinsGuardian::FinishAttack()
 	Telegraph->ClearInstances();
 	GetCharacterMovement()->StopMovementImmediately();
 	Phase = EGuardianPhase::Recovery;
-	PhaseTime = Attack==EGuardianAttack::LeapSlam ? 1.5f : GetRecoveryDuration();
+	RecoveryDuration = Attack==EGuardianAttack::LeapSlam ? 1.5f : GetRecoveryDuration();
+	PhaseTime = RecoveryDuration;
 }
 
 FVector ARuinsGuardian::LeapPosition(float Alpha) const
@@ -189,21 +187,28 @@ FVector ARuinsGuardian::LeapPosition(float Alpha) const
 	return FMath::Lerp(LeapStart,LeapLanding,Alpha)+FVector(0,0,2000.f*Alpha*(1.f-Alpha));
 }
 
-bool ARuinsGuardian::StartLeap()
+bool ARuinsGuardian::FindLanding(FVector& OutLanding) const
 {
-	GetMesh()->SetRelativeLocation(LeapMeshLocation);
 	if (!Target.IsValid()) return false;
-	LeapStart=GetActorLocation();
 	const FVector Desired=Target->GetActorLocation();
 	// The arena is centred at the origin. Leave room for the capsule at its perimeter.
-	if (Desired.Size2D()>1700.f || FVector::Dist2D(LeapStart,Desired)>1800.f) return false;
+	if (Desired.Size2D()>1700.f || FVector::Dist2D(GetActorLocation(),Desired)>1800.f) return false;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(GuardianLeap),false,this);
 	Query.AddIgnoredActor(Target.Get());
 	FHitResult Ground;
 	if (!GetWorld()->LineTraceSingleByChannel(Ground,Desired+FVector(0,0,200),Desired-FVector(0,0,600),ECC_WorldStatic,Query)
 		|| Ground.ImpactNormal.Z<.7f) return false;
-	LeapLanding=Ground.ImpactPoint+FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+2.f);
-	if (FMath::Abs(LeapLanding.Z-LeapStart.Z)>150.f) return false;
+	OutLanding=Ground.ImpactPoint+FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+2.f);
+	return FMath::Abs(OutLanding.Z-GetActorLocation().Z)<=150.f;
+}
+
+bool ARuinsGuardian::StartLeap()
+{
+	GetMesh()->SetRelativeLocation(LeapMeshLocation);
+	if (!FindLanding(LeapLanding)) return false;
+	LeapStart=GetActorLocation();
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(GuardianLeapArc),false,this);
+	Query.AddIgnoredActor(Target.Get());
 	const FCollisionShape Capsule=GetCapsuleComponent()->GetCollisionShape();
 	FVector Previous=LeapStart;
 	for (int32 Step=1;Step<=24;++Step)
@@ -222,8 +227,6 @@ bool ARuinsGuardian::StartLeap()
 	AttackOrigin=LeapLanding;
 	Phase=EGuardianPhase::Leap;
 	PhaseTime=.7f;
-	if (GetMesh()->GetSingleNodeInstance()) GetMesh()->GetSingleNodeInstance()->SetPlaying(false);
-	UpdateTelegraph();
 	return true;
 }
 
@@ -251,7 +254,6 @@ void ARuinsGuardian::TickLeap(float DeltaTime)
 		if (Phase==EGuardianPhase::Windup)
 		{
 			TurnToward(Target->GetActorLocation()-GetActorLocation(),Step,90.f);
-			GetMesh()->SetRelativeLocation(LeapMeshLocation-FVector(0,0,35.f*(1.f-PhaseTime/.8f)));
 			if (PhaseTime>KINDA_SMALL_NUMBER) return;
 			if (!StartLeap()) { FinishAttack(); return; }
 		}
@@ -266,12 +268,7 @@ void ARuinsGuardian::TickLeap(float DeltaTime)
 			TryHit(AttackOrigin,AttackOrigin);
 			if (!Target.IsValid() || Target->IsDead()) { AbortEncounter(); return; }
 			Impact(LeapLanding-FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
-			if (ShockAnimation && GetMesh()->GetSingleNodeInstance())
-			{
-				GetMesh()->GetSingleNodeInstance()->SetPosition(ShockAnimation->GetPlayLength()*.35f,false);
-				GetMesh()->GetSingleNodeInstance()->SetPlayRate(ShockAnimation->GetPlayLength()*.65f/1.5f);
-				GetMesh()->GetSingleNodeInstance()->SetPlaying(true);
-			}
+			bLeapLanded = true;
 			FinishAttack();
 			PhaseTime=FMath::Max(0.f,PhaseTime-DeltaTime);
 		}
@@ -284,7 +281,7 @@ void ARuinsGuardian::BeginObservation()
 	PhaseTime=IsEnraged() ? 1.4f : 1.8f;
 	ObservationElapsed=0;
 	OrbitDirection=PatternCount%2==0 ? 1.f : -1.f;
-	PlayMotion(LocomotionAnimation,true);
+	Motion->PlaySequence(LocomotionAnimation, true, 1.f, false);
 }
 
 void ARuinsGuardian::ObservePlayer(float DeltaTime)
@@ -294,7 +291,7 @@ void ARuinsGuardian::ObservePlayer(float DeltaTime)
 	TurnToward(ToPlayer,DeltaTime);
 	// Watch briefly, then circle while correcting distance. Getting close does not skip this phase.
 	FVector Direction=FVector::ZeroVector;
-	if (ObservationElapsed>.35f && PhaseTime>.2f)
+	if (ObservationElapsed>.35f && PhaseTime>.12f)
 	{
 		const FVector Forward=ToPlayer.GetSafeNormal2D();
 		const FVector Side(-Forward.Y,Forward.X,0);
@@ -310,11 +307,10 @@ void ARuinsGuardian::ObservePlayer(float DeltaTime)
 			OrbitDirection=-OrbitDirection;
 			Direction=(Direction-Wall.Normal*FVector::DotProduct(Direction,Wall.Normal)).GetSafeNormal2D();
 		}
-		AddMovementInput(Direction.GetSafeNormal2D(),.65f);
+		const float Ease = FMath::SmoothStep(.35f, .58f, ObservationElapsed) * FMath::SmoothStep(.12f, .4f, PhaseTime);
+		AddMovementInput(Direction.GetSafeNormal2D(), .65f * Ease);
 	}
-	else GetCharacterMovement()->StopMovementImmediately();
-	UAnimSequenceBase* Motion=Direction.IsNearlyZero() ? LocomotionAnimation : MoveAnimation;
-	if (GetMesh()->GetSingleNodeInstance() && GetMesh()->GetSingleNodeInstance()->GetAnimationAsset()!=Motion) PlayMotion(Motion,true);
+	UpdateFootwork();
 }
 
 EGuardianAttack ARuinsGuardian::SelectAttack(float Distance) const
@@ -326,20 +322,26 @@ EGuardianAttack ARuinsGuardian::SelectAttack(float Distance) const
 	return EGuardianAttack::Slam;
 }
 
+float ARuinsGuardian::ComboInterval() const
+{
+	static constexpr float Intervals[2][3]={{1.f,1.2f,.4f},{1.f,.7f,.4f}};
+	return Intervals[ComboVariant][ComboStrike];
+}
+
+static float GuardianLinkTime(int32 NextStrike)
+{
+	return NextStrike == 1 ? .12f : NextStrike == 2 ? .2f : 0.f;
+}
+
 void ARuinsGuardian::BeginComboStrike()
 {
-	// Second hit is slightly delayed; the long forward finisher follows in 0.4 seconds.
-	const float Intervals[2][3]={{1.f,1.2f,.4f},{1.f,.7f,.4f}};
-	const float PreviousFollowThrough=ComboStrike==0 ? 0.f : ComboStrike==1 ? .12f : .2f;
-	WarningDuration=Intervals[ComboVariant][ComboStrike]-PreviousFollowThrough;
+	WarningDuration = ComboInterval() - GuardianLinkTime(ComboStrike);
 	Phase=EGuardianPhase::Windup;
 	PhaseTime=WarningDuration;
 	AttackOrigin=GetActorLocation();
 	AttackDirection=GetActorForwardVector().GetSafeNormal2D();
 	bHitThisAttack=false;
-	PlayMotion(AttackAnimation,false);
-	if (AttackAnimation && GetMesh()->GetSingleNodeInstance())
-		GetMesh()->GetSingleNodeInstance()->SetPlayRate(AttackAnimation->GetPlayLength()*.35f/WarningDuration);
+	UpdateMotion();
 	UpdateTelegraph();
 }
 
@@ -351,13 +353,11 @@ void ARuinsGuardian::TickCombo(float DeltaTime)
 		const float Step=FMath::Min(DeltaTime,FMath::Max(0.f,PhaseTime));
 		if (Phase==EGuardianPhase::Windup)
 		{
-			const float LockTime=ComboStrike==1 ? .3f : .25f;
-			const float TrackingTime=FMath::Min(Step,FMath::Max(0.f,PhaseTime-LockTime));
-			if (TrackingTime>0.f)
+			const float TrackingTime=FMath::Min(Step,FMath::Max(0.f,PhaseTime-LockTime()));
+			if (TrackingTime>KINDA_SMALL_NUMBER)
 			{
 				TurnToward(Target->GetActorLocation()-AttackOrigin,TrackingTime,55.f);
 				AttackDirection=GetActorForwardVector().GetSafeNormal2D();
-				UpdateTelegraph();
 			}
 		}
 		PhaseTime-=Step;
@@ -368,17 +368,13 @@ void ARuinsGuardian::TickCombo(float DeltaTime)
 		// Damage may synchronously abort the encounter if this strike kills the player.
 		if (!bComboActive || !Target.IsValid() || Target->IsDead()) { AbortEncounter(); return; }
 		Impact(AttackOrigin+AttackDirection*200.f-FVector(0,0,140));
-		Telegraph->ClearInstances();
 		++ComboStrike;
-		const float FollowThrough=ComboStrike==1 ? .12f : ComboStrike==2 ? .2f : .15f;
-		if (AttackAnimation && GetMesh()->GetSingleNodeInstance())
-		{
-			GetMesh()->GetSingleNodeInstance()->SetPosition(AttackAnimation->GetPlayLength()*.35f,false);
-			GetMesh()->GetSingleNodeInstance()->SetPlayRate(AttackAnimation->GetPlayLength()*.65f/FollowThrough);
-		}
 		if (ComboStrike==3) { FinishAttack(); return; }
+		// Keep the previous follow-through, but show the next strike immediately.
 		Phase=EGuardianPhase::ComboLink;
-		PhaseTime=FollowThrough;
+		PhaseTime=GuardianLinkTime(ComboStrike);
+		AttackOrigin = GetActorLocation();
+		AttackDirection = GetActorForwardVector().GetSafeNormal2D();
 	}
 }
 
@@ -386,12 +382,11 @@ bool ARuinsGuardian::IsInsideComboShape(const FVector2D& Point, float Padding) c
 {
 	if (ComboStrike==1 || ComboStrike==2)
 	{
-		const float Length=(ComboStrike==1 ? 320.f : 700.f)*AttackRangeScale;
-		const float HalfWidth=(ComboStrike==1 ? 420.f : 90.f)*AttackRangeScale;
-		const FVector2D Closest(FMath::Clamp(Point.X,0.f,Length),FMath::Clamp(Point.Y,-HalfWidth,HalfWidth));
+		const FVector2D Size = AttackDimensions();
+		const FVector2D Closest(FMath::Clamp(Point.X,0.,Size.X),FMath::Clamp(Point.Y,-Size.Y,Size.Y));
 		return FVector2D::DistSquared(Point,Closest)<=FMath::Square(Padding)+KINDA_SMALL_NUMBER;
 	}
-	return Point.SizeSquared()<=FMath::Square(380.f*AttackRangeScale+Padding) && Point.GetSafeNormal().X>=.5f;
+	return Point.SizeSquared()<=FMath::Square(AttackDimensions().X+Padding) && Point.GetSafeNormal().X>=.5f;
 }
 void ARuinsGuardian::Impact(const FVector& Position)
 {
@@ -414,10 +409,10 @@ void ARuinsGuardian::TryHit(const FVector& From, const FVector& To)
 	if (Attack == EGuardianAttack::Charge)
 	{
 		const FVector Nearest = FMath::ClosestPointOnSegment(P,From,To);
-		Hit = FVector::DistSquared2D(Nearest,P) <= FMath::Square(110.f*AttackRangeScale+Radius);
+		Hit = FVector::DistSquared2D(Nearest,P) <= FMath::Square(AttackDimensions().Y+Radius);
 	}
-	else if (Attack == EGuardianAttack::Shockwave) Hit = Offset.SizeSquared2D() <= FMath::Square(500.f*AttackRangeScale+Radius);
-	else if (Attack == EGuardianAttack::LeapSlam) Hit = Offset.SizeSquared2D() <= FMath::Square(300.f*AttackRangeScale+Radius);
+	else if (Attack == EGuardianAttack::Shockwave || Attack == EGuardianAttack::LeapSlam)
+		Hit = Offset.SizeSquared2D() <= FMath::Square(AttackDimensions().X+Radius);
 	else
 	{
 		const FVector Side(-AttackDirection.Y,AttackDirection.X,0);
@@ -433,36 +428,176 @@ void ARuinsGuardian::TryHit(const FVector& From, const FVector& To)
 	const float Damage = Attack == EGuardianAttack::Slam ? 25.f : Attack == EGuardianAttack::Charge ? 30.f : 35.f;
 	if (Target->GetHealthComponent()->TakeDamage(Damage,GetController(),this)>0) Impact(P);
 }
+float ARuinsGuardian::LockTime() const
+{
+	if (Attack == EGuardianAttack::Slam) return ComboStrike == 1 ? .3f : .25f;
+	return Attack == EGuardianAttack::Charge ? WarningDuration * .45f : 0.f;
+}
+
+bool ARuinsGuardian::IsAimLocked() const
+{
+	if (Phase == EGuardianPhase::Leap || Phase == EGuardianPhase::Charge) return true;
+	if (Phase == EGuardianPhase::ComboLink) return ComboStrike == 2;
+	if (Phase != EGuardianPhase::Windup) return false;
+	return Attack == EGuardianAttack::Shockwave || PhaseTime <= LockTime() + KINDA_SMALL_NUMBER;
+}
+
+float ARuinsGuardian::GetWarningProgress() const
+{
+	if (Phase == EGuardianPhase::Charge) return 1.f;
+	if (Phase != EGuardianPhase::Windup && Phase != EGuardianPhase::ComboLink && Phase != EGuardianPhase::Leap) return 0.f;
+	float Remaining = PhaseTime;
+	float Duration = WarningDuration;
+	if (Attack == EGuardianAttack::LeapSlam)
+	{
+		Duration += .7f;
+		if (Phase == EGuardianPhase::Windup) Remaining += .7f;
+	}
+	else if (bComboActive)
+	{
+		Duration = ComboInterval();
+		if (Phase == EGuardianPhase::ComboLink) Remaining += Duration - GuardianLinkTime(ComboStrike);
+	}
+	return FMath::Clamp(1.f - Remaining / Duration, 0.f, 1.f);
+}
+
+FVector2D ARuinsGuardian::AttackDimensions() const
+{
+	// Forward reach and half-width, shared by the ground material and damage queries.
+	if (Attack == EGuardianAttack::Charge) return FVector2D(ChargeReach, 110.f * AttackRangeScale);
+	if (Attack == EGuardianAttack::Shockwave) return FVector2D(500,500) * AttackRangeScale;
+	if (Attack == EGuardianAttack::LeapSlam) return FVector2D(300,300) * AttackRangeScale;
+	if (ComboStrike == 1) return FVector2D(320,420) * AttackRangeScale;
+	if (ComboStrike == 2) return FVector2D(700,90) * AttackRangeScale;
+	return FVector2D(380,380) * AttackRangeScale;
+}
+
+float ARuinsGuardian::MeasureChargePath() const
+{
+	// A close charge should end within counterattack distance, not across the arena.
+	const float Distance = FVector::Dist2D(AttackOrigin, Target->GetActorLocation());
+	const float Reach = FMath::Clamp(Distance + 280.f * AttackRangeScale, 500.f * AttackRangeScale, 1200.f * AttackRangeScale);
+	FHitResult Wall;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(GuardianLane),false,this);
+	Query.AddIgnoredActor(Target.Get());
+	// A horizontal sweep tangent to the floor can report a zero-distance block.
+	// Keep the lateral radius, but leave a small clearance at the feet for this preview only.
+	const UCapsuleComponent* Body = GetCapsuleComponent();
+	const FCollisionShape Preview = FCollisionShape::MakeCapsule(
+		Body->GetScaledCapsuleRadius(), Body->GetScaledCapsuleHalfHeight() - 4.f);
+	if (GetWorld()->SweepSingleByChannel(Wall, AttackOrigin, AttackOrigin + AttackDirection * Reach,
+		FQuat::Identity, ECC_Pawn, Preview, Query))
+		return Wall.Distance;
+	return Reach;
+}
+
 void ARuinsGuardian::UpdateTelegraph()
 {
-	Telegraph->ClearInstances();
-	const float Yaw = AttackDirection.Rotation().Yaw;
-	const FVector Floor(AttackOrigin.X,AttackOrigin.Y,AttackOrigin.Z-GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+4.f);
-	auto Tile = [&](float X,float Y,float SX,float SY)
+	if (Phase != EGuardianPhase::Windup && Phase != EGuardianPhase::ComboLink &&
+		Phase != EGuardianPhase::Leap && Phase != EGuardianPhase::Charge) return;
+
+	FVector Center = AttackOrigin;
+	if (Attack == EGuardianAttack::LeapSlam && Phase == EGuardianPhase::Windup && !FindLanding(Center))
 	{
-		const FVector Position = Floor + FRotator(0,Yaw,0).RotateVector(FVector(X,Y,0));
-		Telegraph->AddInstance(FTransform(FRotator(0,Yaw,0),Position,FVector(SX/100.f,SY/100.f,.025f)),true);
-	};
-	if (Attack == EGuardianAttack::Charge) Tile(600*AttackRangeScale,0,1200*AttackRangeScale,220*AttackRangeScale);
-	else if (Attack==EGuardianAttack::Slam && (ComboStrike==1 || ComboStrike==2))
+		Telegraph->ClearInstances();
+		return;
+	}
+
+	const FVector2D Size = AttackDimensions();
+	const bool bLane = Attack == EGuardianAttack::Charge;
+	const bool bRect = Attack == EGuardianAttack::Slam && ComboStrike > 0;
+	const float Shape = bLane ? 3.f : bRect ? 2.f : Attack == EGuardianAttack::Slam ? 1.f : 0.f;
+	Center.Z -= GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 5.f;
+	const FVector Pivot = Center + AttackDirection * ((bLane || bRect) ? Size.X * .5 : 0.);
+	const double Length = bLane ? Size.X + 2. * Size.Y : bRect ? Size.X : Size.X * 2.;
+	const FTransform Plane(AttackDirection.Rotation(), Pivot, FVector(Length / 100., Size.Y / 50., 1.));
+	if (!Telegraph->GetInstanceCount()) Telegraph->AddInstance(Plane, true);
+	else
 	{
-		const float Length=(ComboStrike==1 ? 320.f : 700.f)*AttackRangeScale;
-		const float Width=(ComboStrike==1 ? 840.f : 180.f)*AttackRangeScale;
-		Tile(Length*.5f,0,Length,Width);
+		FTransform Previous;
+		Telegraph->GetInstanceTransform(0, Previous, true);
+		if (!Previous.Equals(Plane, .0001f)) Telegraph->UpdateInstanceTransform(0, Plane, true, true, true);
+	}
+
+	const float Travel = Phase == EGuardianPhase::Charge ? 1.f - ChargeRemaining / FMath::Max(ChargeReach,1.f) : 0.f;
+	TelegraphMaterial->SetVectorParameterValue(TEXT("Origin"), FLinearColor(Center.X, Center.Y, Center.Z));
+	TelegraphMaterial->SetVectorParameterValue(TEXT("Facing"), FLinearColor(AttackDirection.X, AttackDirection.Y, 0));
+	TelegraphMaterial->SetVectorParameterValue(TEXT("Dimensions"), FLinearColor(Size.X, Size.Y, Shape));
+	TelegraphMaterial->SetVectorParameterValue(TEXT("Timing"), FLinearColor(GetWarningProgress(), IsAimLocked() ? 1.f : 0.f, Travel));
+}
+
+void ARuinsGuardian::UpdateFootwork()
+{
+	const FVector Local = GetActorQuat().UnrotateVector(GetVelocity());
+	const float Speed = Local.Size2D();
+	if (Speed < 20.f)
+	{
+		Motion->PlaySequence(LocomotionAnimation, true, 1.f, false);
+		return;
+	}
+	UAnimSequenceBase* Step = Local.X < 0 ? StepBack.Get() : MoveAnimation.Get();
+	if (FMath::Abs(Local.Y) > FMath::Abs(Local.X))
+		Step = Local.Y > 0 ? StepRight.Get() : StepLeft.Get();
+	Motion->PlaySequence(Step, true, FMath::Clamp(Speed / 450.f, .35f, 1.15f), false, .16f);
+}
+
+void ARuinsGuardian::UpdateMotion()
+{
+	if (Phase == EGuardianPhase::Charge)
+	{
+		Motion->PlaySequence(SprintAnimation, true, AttackChargeSpeed * GetSlowMultiplier() / 1100.f, false, .08f);
+		return;
+	}
+	if (Phase == EGuardianPhase::Approach || Phase == EGuardianPhase::Dormant || Phase == EGuardianPhase::Dead) return;
+	if (Phase == EGuardianPhase::Recovery && (Attack == EGuardianAttack::Charge ||
+		(Attack == EGuardianAttack::LeapSlam && !bLeapLanded)))
+	{
+		Motion->PlaySequence(LocomotionAnimation, true, 1.f, false, .2f);
+		return;
+	}
+
+	// Contact fractions measured from the hand trajectories in Buff_White clips 01, 04 and 02.
+	const bool bLink = Phase == EGuardianPhase::ComboLink;
+	const int32 Strike = ComboStrike - (bLink ? 1 : 0);
+	UAnimSequenceBase* Clip = ShockAnimation;
+	float Contact = .22f;
+	if (Attack == EGuardianAttack::Slam && Strike == 0) { Clip = AttackAnimation; Contact = .19f; }
+	if (Attack == EGuardianAttack::Slam && Strike == 1) { Clip = SweepAnimation; Contact = .18f; }
+
+	float Fraction = Contact;
+	if (bLink)
+	{
+		Fraction += .13f * (1.f - PhaseTime / GuardianLinkTime(ComboStrike));
+	}
+	else if (Phase == EGuardianPhase::Recovery)
+	{
+		Fraction = FMath::Lerp(Contact, 1.f, 1.f - PhaseTime / RecoveryDuration);
+	}
+	else if (Phase == EGuardianPhase::Leap)
+	{
+		const float Flight = 1.f - PhaseTime / .7f;
+		Fraction = FMath::Lerp(.07f, Contact, Flight * Flight);
 	}
 	else
 	{
-		const float Range = (Attack == EGuardianAttack::Slam ? 380.f : Attack==EGuardianAttack::LeapSlam ? 300.f : 500.f)*AttackRangeScale;
-		for (float X=-Range; X<=Range; X+=45.f)
-			for (float Y=-Range; Y<=Range; Y+=45.f)
-			{
-				const FVector V(X,Y,0);
-				if (V.SizeSquared2D()>Range*Range) continue;
-				if (Attack==EGuardianAttack::Slam && V.GetSafeNormal2D().X<.5f) continue;
-				Tile(X,Y,41,41);
-			}
+		const float T = FMath::Clamp(1.f - PhaseTime / WarningDuration, 0.f, 1.f);
+		if (Attack == EGuardianAttack::Charge)
+		{
+			Clip = BraceAnimation;
+			Fraction = .11f * T;
+		}
+		else if (Attack == EGuardianAttack::LeapSlam)
+		{
+			Fraction = .07f * T;
+			// Release the crouch before takeoff so the mesh never snaps back up at the boundary.
+			const float Crouch = FMath::SmoothStep(0.f,.72f,T) * (1.f - FMath::SmoothStep(.78f,1.f,T));
+			GetMesh()->SetRelativeLocation(LeapMeshLocation - FVector(0,0,18.f*Crouch));
+		}
+		else Fraction = Contact * (.35f * T + .65f * T * T * T);
 	}
+	Motion->SampleSequence(Clip, Fraction, Attack == EGuardianAttack::Slam && Strike == 2 ? .085f : .14f);
 }
+
 void ARuinsGuardian::Tick(float Dt)
 {
 	// The boss owns its movement/animation state; ordinary enemy leash and BT are deliberately excluded.
@@ -472,6 +607,13 @@ void ARuinsGuardian::Tick(float Dt)
 	if (HealthComponent->IsDead() || Phase==EGuardianPhase::Dormant) return;
 	if (!Target.IsValid() || Target->IsDead()) { AbortEncounter(); return; }
 	LeapCooldown=FMath::Max(0.f,LeapCooldown-Dt);
+	TickPattern(Dt);
+	UpdateMotion();
+	UpdateTelegraph();
+}
+
+void ARuinsGuardian::TickPattern(float Dt)
+{
 	// A brief freeze can delay preparation but never suspends a committed airborne arc.
 	if (Attack==EGuardianAttack::LeapSlam && (Phase==EGuardianPhase::Leap || (Phase==EGuardianPhase::Windup && !IsFrozen())))
 	{ TickLeap(Dt); return; }
@@ -491,32 +633,26 @@ void ARuinsGuardian::Tick(float Dt)
 	}
 	else if (Phase==EGuardianPhase::Windup)
 	{
-		// Lock direction for the final 45% of the visible warning.
-		if (PhaseTime>WarningDuration*.45f)
+		// Only consume the part of a long frame before the direction lock.
+		const float Tracking = FMath::Clamp(PhaseTime + Dt - LockTime(), 0.f, Dt);
+		if (Attack == EGuardianAttack::Charge && Tracking > KINDA_SMALL_NUMBER)
 		{
-			TurnToward(Target->GetActorLocation()-AttackOrigin,Dt);
-			AttackDirection=GetActorForwardVector().GetSafeNormal2D();
-			UpdateTelegraph();
+			TurnToward(Target->GetActorLocation()-AttackOrigin, Tracking);
+			AttackDirection = GetActorForwardVector().GetSafeNormal2D();
+			ChargeReach = MeasureChargePath();
 		}
-		if (PhaseTime<=0)
+		if (PhaseTime<=KINDA_SMALL_NUMBER)
 		{
 			if (Attack==EGuardianAttack::Charge)
 			{
-				Telegraph->ClearInstances();
-				Phase=EGuardianPhase::Charge;
-				ChargeRemaining=1200.f*AttackRangeScale;
-				PlayMotion(MoveAnimation,true);
+				ChargeRemaining = ChargeReach;
+				Phase = EGuardianPhase::Charge;
 			}
 			else
 			{
-				UAnimSequenceBase* Motion=Attack==EGuardianAttack::Shockwave ? ShockAnimation : AttackAnimation;
-				if (Motion && GetMesh()->GetSingleNodeInstance())
-				{
-					GetMesh()->GetSingleNodeInstance()->SetPosition(Motion->GetPlayLength()*.35f,false);
-					GetMesh()->GetSingleNodeInstance()->SetPlayRate(Motion->GetPlayLength()*.65f/GetRecoveryDuration());
-				}
 				TryHit(AttackOrigin,AttackOrigin);
-				Impact(AttackOrigin+AttackDirection*200.f-FVector(0,0,140));
+				if (!Target.IsValid() || Target->IsDead()) { AbortEncounter(); return; }
+				Impact(AttackOrigin - FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
 				FinishAttack();
 			}
 		}
@@ -528,13 +664,15 @@ void ARuinsGuardian::Tick(float Dt)
 		FHitResult Block;
 		AddActorWorldOffset(AttackDirection*Step,true,&Block);
 		TryHit(From,GetActorLocation());
+		if (!Target.IsValid() || Target->IsDead()) { AbortEncounter(); return; }
 		ChargeRemaining-=FVector::Dist2D(From,GetActorLocation());
 		if (Block.bBlockingHit || ChargeRemaining<=1.f) { Impact(GetActorLocation()); FinishAttack(); }
 	}
 
 	else if (Phase==EGuardianPhase::Recovery)
 	{
-		TurnToward(Target->GetActorLocation()-GetActorLocation(),Dt);
+		const float TurnTime = FMath::Clamp(RecoveryDuration - .18f - PhaseTime, 0.f, Dt);
+		TurnToward(Target->GetActorLocation()-GetActorLocation(),TurnTime);
 		if (PhaseTime<=0)
 		{
 			BeginObservation();
@@ -546,7 +684,7 @@ FString ARuinsGuardian::GetPatternText() const
 	if (Phase==EGuardianPhase::Dormant) return TEXT("권장 Lv.5–6 · 안쪽 원으로 들어가면 전투 시작");
 	if (Phase==EGuardianPhase::Dead) return TEXT("수호자 처치 · 입구의 귀환 지점 [F]");
 	if (Phase==EGuardianPhase::Recovery) return TEXT("공격 기회!");
-	if (Attack==EGuardianAttack::LeapSlam && Phase==EGuardianPhase::Windup) return TEXT("도약 강타 · 착지에 대비");
+	if (Attack==EGuardianAttack::LeapSlam && Phase==EGuardianPhase::Windup) return TEXT("도약 강타 · 착지 위치 추적 중");
 	if (Phase==EGuardianPhase::Leap) return TEXT("도약 강타 · 착지 원 밖으로 이동 / 회피");
 	if (bComboActive)
 	{

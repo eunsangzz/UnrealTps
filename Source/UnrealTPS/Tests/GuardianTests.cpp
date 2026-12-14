@@ -16,6 +16,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/WorldSettings.h"
 #include "../Enemy/RuinsGuardian.h"
+#include "../Character/TPSLayeredAnimInstance.h"
+#include "Animation/AnimSequenceBase.h"
 
 #include "../World/RPGBossGameMode.h"
 #include "../World/RPGBossPortal.h"
@@ -53,11 +55,15 @@ bool FGuardianMechanicsTest::RunTest(const FString&)
 	B->Attack=EGuardianAttack::Charge;
 	TestTrue(TEXT("Close range also selects combo"),B->SelectAttack(200)==EGuardianAttack::Slam);
 	B->BeginAttack(EGuardianAttack::Slam);
-	TestTrue(TEXT("Cooked ground geometry present"),B->Telegraph->GetInstanceCount()>0);
+	TestEqual(TEXT("A single masked plane draws the sector"),B->Telegraph->GetInstanceCount(),1);
+	TestTrue(TEXT("Sector starts with a diagonal swing"), B->Motion->GetCurrentSequence()->GetName().Contains(TEXT("Attack_01")));
+	TestFalse(TEXT("First swing initially tracks"), B->IsAimLocked());
 	const float Before=P->GetHealthComponent()->GetCurrentHealth();
 	B->Tick(.4f);
 	TestEqual(TEXT("No damage during warning"),P->GetHealthComponent()->GetCurrentHealth(),Before);
 	B->Tick(.35f); const FVector Locked=B->AttackDirection;
+	TestTrue(TEXT("Aim lock matches final quarter of the warning"), B->IsAimLocked());
+	TestTrue(TEXT("Sector fill follows attack clock"), FMath::IsNearlyEqual(B->GetWarningProgress(), .75f));
 	P->SetActorLocation(FVector(0,250,155)); B->Tick(.1f);
 	TestTrue(TEXT("Aim locks late"),B->AttackDirection.Equals(Locked,.01f));
 	B->Tick(.15f);
@@ -70,9 +76,17 @@ bool FGuardianMechanicsTest::RunTest(const FString&)
 	TestEqual(TEXT("Slam damage"),P->GetHealthComponent()->GetCurrentHealth(),Before-25);
 	B->TryHit(B->AttackOrigin,B->AttackOrigin);
 	TestEqual(TEXT("No repeated damage"),P->GetHealthComponent()->GetCurrentHealth(),Before-25);
-	B->Tick(1.18f); TestEqual(TEXT("Combo A delays second hit"),P->GetHealthComponent()->GetCurrentHealth(),Before-25);
+	TestEqual(TEXT("Second warning visible during first follow-through"),B->Telegraph->GetInstanceCount(),1);
+	B->Tick(1.18f);
+	TestEqual(TEXT("Horizontal swing uses sweep animation"),B->Motion->GetCurrentSequence(),B->SweepAnimation.Get());
+	TestEqual(TEXT("Combo A delays second hit"),P->GetHealthComponent()->GetCurrentHealth(),Before-25);
 	B->Tick(.02f); TestEqual(TEXT("Combo A second hit at 2.2 seconds"),P->GetHealthComponent()->GetCurrentHealth(),Before-50);
-	B->Tick(.38f); TestEqual(TEXT("Combo A waits for fast finisher"),P->GetHealthComponent()->GetCurrentHealth(),Before-50);
+	TestTrue(TEXT("Finisher is locked for all .4 seconds including follow-through"), B->IsAimLocked());
+	B->Tick(.1f);
+	TestTrue(TEXT("Finisher fill starts before next windup"), FMath::IsNearlyEqual(B->GetWarningProgress(),.25f,.001f));
+	B->Tick(.28f);
+	TestEqual(TEXT("Overhead finish uses vertical clip"), B->Motion->GetCurrentSequence(),B->ShockAnimation.Get());
+	TestEqual(TEXT("Combo A waits for fast finisher"),P->GetHealthComponent()->GetCurrentHealth(),Before-50);
 	B->Tick(.02f); TestEqual(TEXT("Combo A third hit at 2.6 seconds"),P->GetHealthComponent()->GetCurrentHealth(),Before-75);
 	TestTrue(TEXT("Only final hit enters recovery"),B->Phase==EGuardianPhase::Recovery && !B->bComboActive);
 	B->Tick(.5f); TestTrue(TEXT("Final recovery is an attack opportunity"),B->Phase==EGuardianPhase::Recovery);
@@ -95,13 +109,23 @@ bool FGuardianMechanicsTest::RunTest(const FString&)
 	P->SetActorLocation(FVector(250,0,155)); P->GetHealthComponent()->SetInvulnerable(true);
 	B->BeginAttack(EGuardianAttack::Shockwave); B->Tick(1.41f); P->GetHealthComponent()->SetInvulnerable(false); B->TryHit(B->AttackOrigin,B->AttackOrigin);
 	TestEqual(TEXT("Dodge immunity consumes attack"),P->GetHealthComponent()->GetCurrentHealth(),Before);
+	B->BeginAttack(EGuardianAttack::Charge);
+	TestTrue(TEXT("Close charge leaves room to counter"), FMath::IsNearlyEqual(B->ChargeReach,530.f));
+	B->Tick(.6f);
+	const float LockedReach = B->ChargeReach;
 	P->SetActorLocation(FVector(1600,0,155));
+	B->Tick(.2f);
+	TestEqual(TEXT("Late movement does not extend the locked lane"), B->ChargeReach, LockedReach);
 	AActor* Wall=W->SpawnActor<AActor>();
 	UBoxComponent* WallBox=NewObject<UBoxComponent>(Wall);
 	Wall->SetRootComponent(WallBox); WallBox->SetBoxExtent(FVector(30,400,300));
 	WallBox->SetCollisionProfileName(TEXT("BlockAll")); WallBox->RegisterComponent();
 	Wall->SetActorLocation(FVector(500,0,155));
-	B->BeginAttack(EGuardianAttack::Charge); B->Tick(1.21f); B->Tick(.5f);
+	B->BeginAttack(EGuardianAttack::Charge);
+	TestTrue(TEXT("Charge preview stops at wall"), B->ChargeReach > 350.f && B->ChargeReach < 400.f);
+	B->Tick(1.21f);
+	TestEqual(TEXT("Charge lane persists during travel"), B->Telegraph->GetInstanceCount(),1);
+	B->Tick(.5f);
 	TestTrue(TEXT("Charge stops on wall"),B->Phase==EGuardianPhase::Recovery && B->GetActorLocation().X<400);
 	TestEqual(TEXT("Wall protects player"),P->GetHealthComponent()->GetCurrentHealth(),Before);
 	Wall->Destroy(); B->SetActorLocation(FVector(0,0,155));
@@ -191,7 +215,7 @@ bool FGuardianFlowStep::Update()
 	auto* Mode=W->GetAuthGameMode<ARPGBossGameMode>();
 	if (Stage==0)
 	{
-		FRPGProfile Profile; Profile.Level=5; Profile.StatPoints=12; Profile.SkillPoints=2; Profile.Gold=73; Profile.Herbs=4; Profile.HerbQuestState=1; Profile.SkillRanks={1,1};
+		FRPGProfile Profile; Profile.Level=5; Profile.StatPoints=12; Profile.SkillPoints=2; Profile.Gold=73; Profile.Herbs=4; Profile.HerbQuestState=1; Profile.SkillRanks={1,1,0,0};
 		FRPGEquipmentInstance Gear; Gear.Id=FGuid::NewGuid(); Gear.Slot=ERPGEquipmentSlot::Armor; Gear.Enhancement=3; Gear.Failures=2; Gear.bEquipped=true; Profile.Equipment.Add(Gear); Profile.Materials={8,9,0};
 		Test->TestTrue(TEXT("Valid level five profile"),P->GetProgression()->RestoreProfile(Profile)); P->GetProgression()->GrantGold(1);
 		TravelProfile=P->GetProgression()->GetProfile();
@@ -336,7 +360,7 @@ public:
 		ARuinsGuardian* B=Mode->GetBoss();
 		if (Started<0)
 		{
-			FRPGProfile Profile; Profile.Level=5; Profile.Investments={4,4,0,4}; Profile.SkillRanks={2,2};
+			FRPGProfile Profile; Profile.Level=5; Profile.Investments={4,4,0,4}; Profile.SkillRanks={2,2,0,0};
 			P->GetProgression()->RestoreProfile(Profile);
 			P->GetHealthComponent()->Heal(500);
 			P->SetActorLocation(FVector(-1450,0,110));
@@ -366,7 +390,7 @@ public:
 		PC->SetControlRotation(FRotator(-18,Toward.Rotation().Yaw,0));
 		const float SafeDistance=(B->Attack==EGuardianAttack::LeapSlam ? 300.f : B->Attack==EGuardianAttack::Shockwave ? 500.f : 380.f)*B->AttackRangeScale+90.f;
 		const FVector Sideways(-BossToward.Y,BossToward.X,0);
-		const bool InChargeLane=FMath::PointDistToSegment(P->GetActorLocation(),B->AttackOrigin,B->AttackOrigin+B->AttackDirection*1200.f*B->AttackRangeScale)<110.f*B->AttackRangeScale+70.f;
+		const bool InChargeLane=FMath::PointDistToSegment(P->GetActorLocation(),B->AttackOrigin,B->AttackOrigin+B->AttackDirection*B->ChargeReach)<110.f*B->AttackRangeScale+70.f;
 		const FVector Offset=P->GetActorLocation()-B->AttackOrigin;
 		const FVector AttackSide(-B->AttackDirection.Y,B->AttackDirection.X,0);
 		const bool InWarning=B->Attack==EGuardianAttack::Charge ? InChargeLane : B->Attack==EGuardianAttack::Slam
@@ -504,6 +528,10 @@ bool FGuardianVisualStep::Update()
 			B->ComboStrike=Stage-3; B->BeginComboStrike();
 		}
 		else B->BeginAttack(Stage==1 ? EGuardianAttack::Slam : Stage==2 ? EGuardianAttack::Charge : EGuardianAttack::Shockwave);
+		// Capture the actual windup pose and fill front instead of a frozen frame zero.
+		if (Stage < 6) B->Tick(B->WarningDuration * (Stage == 1 ? .6f : .8f));
+		if (Stage == 2)
+			Test->TestTrue(TEXT("Flat arena floor does not truncate the charge lane"),B->ChargeReach > 1000.f);
 		FHitResult Gate;
 		FCollisionQueryParams Query; Query.AddIgnoredActor(P); Query.AddIgnoredActor(B);
 		Test->TestTrue(TEXT("Closed gate physically blocks entrance"),W->LineTraceSingleByChannel(Gate,FVector(-1600,0,100),FVector(-2200,0,100),ECC_Visibility,Query) && Gate.GetActor()->ActorHasTag(TEXT("BossGate")));

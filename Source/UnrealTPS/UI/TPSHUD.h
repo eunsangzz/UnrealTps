@@ -15,6 +15,12 @@ public:
 	virtual void DrawHUD() override;
 
 protected:
+	UPROPERTY(Transient) TObjectPtr<class UTexture2D> MapTerrain;
+	void DrawMinimap(const class ATPSCharacter* Player, float Scale, bool bArena);
+	void DrawArt(const struct FSlateBrush& Art, FVector2D Pos, FVector2D Size, FLinearColor Tint=FLinearColor::White, float Fraction=1.f);
+	void DrawStone(FVector2D Pos, FVector2D Size, float Scale);
+	void DrawCaption(const FString& Text, FVector2D Center, float Width, float Scale, FLinearColor Color=FLinearColor::White);
+	void DrawMeter(const struct FSlateBrush& Fill, FVector2D Pos, FVector2D Size, float Percent, FLinearColor Tint=FLinearColor::White);
 	void DrawSkillBar(const class ATPSCharacter* Character, float Scale);
 	void DrawPlayerStatus(const class ATPSCharacter* Character, float Scale);
 	void DrawWeaponStatus(const class ATPSCharacter* Character, float Scale);

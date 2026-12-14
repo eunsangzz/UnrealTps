@@ -30,6 +30,15 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRPGEquipmentRulesTest,"UnrealTPS.Equipment.Rul
 bool FRPGEquipmentRulesTest::RunTest(const FString&)
 {
  const auto* Data=GetDefault<URPGEquipmentData>();
+ TestTrue(TEXT("First ten boss rolls legendary"),Data->RollGrade(1,true,9)==ERPGGrade::Legendary);
+ TestTrue(TEXT("Lowest boss roll is rare"),Data->RollGrade(1,true,99)==ERPGGrade::Rare);
+ TestTrue(TEXT("Higher level gear table"),Data->RollGrade(4,false,0)==ERPGGrade::Epic);
+ FRPGEquipmentInstance TestGear; TestGear.Id=FGuid::NewGuid(); TestGear.Grade=ERPGGrade::Legendary;
+ TestGear.Secondary=ERPGEquipmentSlot::Armor; TestGear.bGuardian=true;
+ TestEqual(TEXT("Guardian trait"),Data->ItemBonus(TestGear,ERPGEquipmentSlot::Armor),10.f);
+ TestEqual(TEXT("Legendary weapon bonus"),Data->ItemBonus(TestGear,ERPGEquipmentSlot::Weapon),13.f);
+ TestGear.Grade=ERPGGrade(80);
+ TestFalse(TEXT("Corrupt grade rejected"),Data->IsValidInventory({TestGear},{0,0,0}));
  TestEqual(TEXT("Weapon +10"),Data->Bonus(ERPGEquipmentSlot::Weapon,10),25.f);
  TestEqual(TEXT("Armor +10"),Data->Bonus(ERPGEquipmentSlot::Armor,10),40.f);
  TestTrue(TEXT("Boot speed capped"),FMath::IsNearlyEqual(Data->Bonus(ERPGEquipmentSlot::Boots,10),.1f));
@@ -116,13 +125,30 @@ bool FRPGEquipmentVerify::Update()
   const FRPGProfile Saved=P->GetProfile();
   FString Slot; FParse::Value(FCommandLine::Get(),TEXT("RPGTestSaveSlot="),Slot);
   auto* Disk=Cast<URPGSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot,0));
-  Test->TestTrue(TEXT("Equipment autosaved in v3"),Disk && Disk->Version==3 && Disk->Profile.Equipment.Num()==4);
+  Test->TestTrue(TEXT("Equipment autosaved"),Disk && Disk->Version==URPGSaveGame::CurrentVersion && Disk->Profile.Equipment.Num()==4);
   if(Disk) { P->RestoreProfile(FRPGProfile()); P->RestoreProfile(Disk->Profile); }
   Test->TestEqual(TEXT("Pity survives disk restore"),P->GetProfile().Equipment[1].Failures,1);
   Test->TestEqual(TEXT("Equipped bonuses survive restore"),P->GetEquipmentBonus(ERPGEquipmentSlot::Weapon),25.f);
+  auto Forge=Saved;
+  Forge.Equipment[1].Enhancement=3;
+  Forge.Equipment[1].Failures=0;
+  P->RestoreProfile(Forge);
+  const FGuid TemperId=Forge.Equipment[1].Id;
+  Test->TestFalse(TEXT("Missing crystals cannot consume stones"),P->TemperEquipment(TemperId));
+  Test->TestEqual(TEXT("Rejected payment unchanged"),P->GetProfile().Materials[1],Forge.Materials[1]);
+  Forge.Embers=18; Forge.StarCrystals=18;
+  P->RestoreProfile(Forge);
+  for (int32 Rank=4; Rank<=10; ++Rank)
+   Test->TestTrue(TEXT("Crystal temper succeeds"),P->TemperEquipment(TemperId));
+  Test->TestEqual(TEXT("All seven ranks awarded"),P->GetProfile().Equipment[1].Enhancement,10);
+  Test->TestEqual(TEXT("Mine crystals consumed"),P->GetProfile().Embers,0);
+  Test->TestEqual(TEXT("Sanctum crystals consumed"),P->GetProfile().StarCrystals,0);
+  Test->TestEqual(TEXT("Final temper still consumes one core"),P->GetProfile().Materials[2],Saved.Materials[2]-1);
+  Test->TestEqual(TEXT("Regular stones also consumed"),P->GetProfile().Materials[1],Saved.Materials[1]-49);
+  P->RestoreProfile(Saved);
   // A legacy save migrates without losing existing progression or completion flags.
   const FString LegacySlot=Slot+TEXT("_Legacy");
-  auto* Legacy=NewObject<URPGSaveGame>(); Legacy->Version=2; Legacy->Profile=FRPGProfile(); Legacy->Profile.Herbs=2; Legacy->Profile.Gold=123; Legacy->Profile.bRuinsGuardianDefeated=true;
+  auto* Legacy=NewObject<URPGSaveGame>(); Legacy->Version=2; Legacy->Profile=FRPGProfile(); Legacy->Profile.SkillRanks={0,0}; Legacy->Profile.Herbs=2; Legacy->Profile.Gold=123; Legacy->Profile.bRuinsGuardianDefeated=true;
   UGameplayStatics::SaveGameToSlot(Legacy,LegacySlot,0);
   auto* Migration=NewObject<URPGSaveSubsystem>(World->GetGameInstance()); Migration->SlotName=LegacySlot; Migration->LoadInto(P);
   Test->TestTrue(TEXT("Legacy progress preserved"),P->GetProfile().Herbs==2 && P->GetProfile().Gold==123 && P->GetProfile().bRuinsGuardianDefeated);
@@ -149,11 +175,17 @@ bool FRPGEquipmentVerify::Update()
  if(Stage==4)
  {
   TArray<UUserWidget*> Windows; UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World,Windows,URPGEquipmentWidget::StaticClass());
+  auto Example=P->GetProfile();
+  Example.Equipment[1].Enhancement=5;
+  Example.Embers=6; Example.StarCrystals=6;
+  P->RestoreProfile(Example);
   for(auto* Window:Windows) CastChecked<URPGEquipmentWidget>(Window)->SetEnhancementTab(true);
  }
  if(Stage==5) FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Automation/EquipmentEnhancement.png"),true,false);
  if(Stage==6)
  {
+  auto Reset=P->GetProfile(); Reset.Equipment[1].Enhancement=0;
+  P->RestoreProfile(Reset);
   PC->CloseMenus(); Approach(Ores[0]); P->CombatUntil=-1;
   auto* Settings=DuplicateObject<URPGEquipmentData>(P->GetEquipmentData(),P); P->EquipmentData=Settings; Settings->RespawnSeconds=1;
   Approach(Ores[1]); Ores[1]->Interact_Implementation(Player);
@@ -181,10 +213,14 @@ bool FRPGEquipmentVerify::Update()
   P->CombatUntil=-1;
   // Field drops use only field enemies, with per-enemy duplicate protection.
   Settings->StoneDropPercent=100; Settings->CoreDropPercent=100;
+  auto Due=P->GetProfile(); Due.KillsWithoutGear=URPGEquipmentData::GuaranteedKill-1;
+  Test->TestTrue(TEXT("Load dry streak"),P->RestoreProfile(Due));
   auto* Enemy=World->SpawnActor<AEnemyCharacter>(Player->GetActorLocation()+FVector(600,0,0),FRotator::ZeroRotator);
   for(TActorIterator<ARPGRegion> It(World);It;++It) if(!It->bSafeZone) { Enemy->FieldRegion=*It; break; }
   const int32 Stones=P->GetProfile().Materials[1]; Enemy->HealthComponent->TakeDamage(100000,PC,Player); Enemy->GrantDeathRewards(PC);
   Test->TestEqual(TEXT("Field loot once per enemy"),P->GetProfile().Materials[1],Stones+1);
+  Test->TestEqual(TEXT("Guaranteed field drop, even after duplicate reward call"),P->GetProfile().Equipment.Num(),5);
+  Test->TestEqual(TEXT("Guaranteed drop resets counter"),P->GetProfile().KillsWithoutGear,0);
   const int32 Cores=P->GetProfile().Materials[2];
   const int64 Gold=P->GetProfile().Gold;
   for(int32 I=0;I<2;++I)
@@ -197,6 +233,9 @@ bool FRPGEquipmentVerify::Update()
   Settings->CoreDropPercent=0;
   auto* NoDrop=World->SpawnActor<ARuinsGuardian>(Player->GetActorLocation()+FVector(1000,0,0),FRotator::ZeroRotator);
   NoDrop->Activate(Player); NoDrop->HealthComponent->TakeDamage(100000,PC,Player); NoDrop->Destroy();
+  Test->TestEqual(TEXT("Every guardian grants exactly one item"),P->GetProfile().Equipment.Num(),8);
+  for (const auto& Gear:P->GetProfileView().Equipment)
+   if (Gear.bGuardian) Test->TestTrue(TEXT("Guardian gear at least rare"),Gear.Grade>=ERPGGrade::Rare);
   Test->TestEqual(TEXT("Failed boss roll gives no core"),P->GetProfile().Materials[2],Cores+2);
   Approach(Smith); P->CombatUntil=-1;
   Player->GetHealthComponent()->Die();
@@ -206,9 +245,10 @@ bool FRPGEquipmentVerify::Update()
  {
   if(Stage==7) Test->TestTrue(TEXT("Ore regrows after configured delay"),Ores[0]->IsAvailable());
   const auto Profile=P->GetProfile();
-  Test->TestEqual(TEXT("Respawn/new session retains four equipment instances"),Profile.Equipment.Num(),4);
-  if(Profile.Equipment.Num()==4)
+  Test->TestEqual(TEXT("Respawn/new session retains crafted and dropped gear"),Profile.Equipment.Num(),8);
+  if(Profile.Equipment.Num()==8)
   {
+   Test->TestTrue(TEXT("Guardian gear restored"), Profile.Equipment.Last().bGuardian);
    Test->TestEqual(TEXT("Respawn/new session retains +10"),Profile.Equipment[0].Enhancement,10);
    Test->TestEqual(TEXT("Respawn/new session retains failure bonus"),Profile.Equipment[1].Failures,1);
    Test->TestTrue(TEXT("Respawn/new session retains equipped state"),Profile.Equipment[0].bEquipped);

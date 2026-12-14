@@ -1,5 +1,8 @@
 #include "RPGPlayerController.h"
 #include "RPGInteractable.h"
+#include "RPGProgressionComponent.h"
+#include "../World/RPGTownNPC.h"
+#include "../UI/RPGTownWidget.h"
 #include "../UI/RPGEquipmentWidget.h"
 #include "../World/RPGEquipmentActor.h"
 #include "EngineUtils.h"
@@ -23,19 +26,40 @@ void ARPGPlayerController::SetupInputComponent()
  InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &ARPGPlayerController::ActivateSkill2);
  InputComponent->BindKey(EKeys::Three, IE_Pressed, this, &ARPGPlayerController::ActivateSkill3);
  InputComponent->BindKey(EKeys::Four, IE_Pressed, this, &ARPGPlayerController::ActivateSkill4);
+ InputComponent->BindKey(EKeys::Q, IE_Pressed, this, &ARPGPlayerController::DrinkPotion);
  InputComponent->BindKey(EKeys::F, IE_Pressed, this, &ARPGPlayerController::Interact);
 }
 bool ARPGPlayerController::IsStatsOpen() const { return ActiveMenu && ActiveMenu->IsA<URPGStatWidget>(); }
 bool ARPGPlayerController::IsSkillsOpen() const { return ActiveMenu && ActiveMenu->IsA<URPGSkillWidget>(); }
+void ARPGPlayerController::DrinkPotion()
+{
+ if (auto* Hero=Cast<ATPSCharacter>(GetPawn()))
+  if (auto* Growth=Hero->GetProgression()) Growth->UsePotion();
+}
+
+ARPGTownNPC* ARPGPlayerController::GetTownService() const
+{
+ return ActiveMenu && ActiveMenu->IsA<URPGTownWidget>() ? TownService.Get() : nullptr;
+}
+
+void ARPGPlayerController::OpenTownService(ARPGTownNPC* NPC)
+{
+ if (HasAnyRPGMenu() || !IsValid(NPC) || !NPC->CanInteract_Implementation(GetPawn())) return;
+ auto* Growth = CastChecked<ATPSCharacter>(GetPawn())->GetProgression();
+ if (!Growth->CanChangeEquipment()) { Growth->Notify(TEXT("전투 종료 후 5초가 지나면 거래할 수 있습니다.")); return; }
+ TownService = NPC;
+ OpenMenu(URPGTownWidget::StaticClass(),FVector2D(920,NPC->Service==ERPGTownRole::Merchant ? 884 : 710));
+ if (!ActiveMenu) TownService.Reset();
+}
 void ARPGPlayerController::ToggleStats()
 {
  if (IsStatsOpen()) { CloseMenus(); return; }
- OpenMenu(URPGStatWidget::StaticClass(), FVector2D(680, 480));
+ OpenMenu(URPGStatWidget::StaticClass(), FVector2D(680, 580));
 }
 void ARPGPlayerController::ToggleSkills()
 {
  if (IsSkillsOpen()) { CloseMenus(); return; }
- OpenMenu(URPGSkillWidget::StaticClass(), FVector2D(1000, 1000));
+ OpenMenu(URPGSkillWidget::StaticClass(), FVector2D(1340, 746));
 }
 void ARPGPlayerController::OpenMenu(TSubclassOf<UUserWidget> MenuClass, FVector2D Size)
 {
@@ -73,6 +97,7 @@ void ARPGPlayerController::CloseMenus()
  LiveMenus.Empty(); EquipmentMenu = nullptr; InventoryMenu = nullptr; BlacksmithMenu = nullptr;
  if (ActiveMenu) ActiveMenu->RemoveFromParent();
  ActiveMenu = nullptr;
+ TownService.Reset();
  FlushPressedKeys();
  bShowMouseCursor = bPreviousCursor;
  SetInputMode(FInputModeGameOnly());

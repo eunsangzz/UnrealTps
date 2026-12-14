@@ -12,6 +12,23 @@ URPGSkillData::URPGSkillData()
 	FrostNova.CooldownReductionPerRank = 1.f;
 	FrostNova.Range = 300.f;
 	FrostNova.CastDuration = 0.45f;
+
+	IceBarrier.Name = NSLOCTEXT("RPGSkills", "Barrier", "얼음 장벽");
+	IceBarrier.Description = NSLOCTEXT("RPGSkills", "BarrierDescription", "6초간 피해를 흡수하고 시전 시 주변 4m의 적을 2초간 30% 둔화합니다.");
+	IceBarrier.Range = 400.f;
+	IceBarrier.CastDuration = .4f;
+	IceBarrier.DamageMultiplier = IceBarrier.DamagePerRank = 0.f;
+	IceBarrier.Cooldown = 18.f;
+	IceBarrier.CooldownReductionPerRank = 1.5f;
+
+	EternalWinter.Name = NSLOCTEXT("RPGSkills", "Winter", "영원한 겨울");
+	EternalWinter.Description = NSLOCTEXT("RPGSkills", "WinterDescription", "시전 지점 6m 안에 3초간 눈보라를 일으킵니다. 5회 공격하며 마지막에 적을 동결합니다.");
+	EternalWinter.Range = 600.f;
+	EternalWinter.CastDuration = .85f;
+	EternalWinter.DamageMultiplier = .85f;
+	EternalWinter.DamagePerRank = .2f;
+	EternalWinter.Cooldown = 32.f;
+	EternalWinter.CooldownReductionPerRank = 3.f;
 }
 
 const FRPGSkillDefinition* URPGSkillData::Find(ERPGSkill Skill) const
@@ -20,6 +37,8 @@ const FRPGSkillDefinition* URPGSkillData::Find(ERPGSkill Skill) const
 	{
 	case ERPGSkill::IceDash: return &IceDash;
 	case ERPGSkill::FrostNova: return &FrostNova;
+	case ERPGSkill::IceBarrier: return &IceBarrier;
+	case ERPGSkill::EternalWinter: return &EternalWinter;
 	default: return nullptr;
 	}
 }

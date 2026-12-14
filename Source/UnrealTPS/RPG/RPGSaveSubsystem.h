@@ -11,7 +11,8 @@ class UNREALTPS_API URPGSaveGame : public USaveGame
 {
 	GENERATED_BODY()
 public:
-	UPROPERTY(SaveGame) int32 Version = 3;
+	static constexpr int32 CurrentVersion = 6;
+	UPROPERTY(SaveGame) int32 Version = CurrentVersion;
 	UPROPERTY(SaveGame) FRPGProfile Profile;
 };
 

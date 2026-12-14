@@ -1,4 +1,6 @@
 #include "RPGEquipmentWidget.h"
+#include "RPGUIStyle.h"
+#include "Widgets/SOverlay.h"
 #include "../RPG/RPGPlayerController.h"
 #include "../RPG/RPGPlayerState.h"
 #include "../RPG/RPGProgressionComponent.h"
@@ -12,7 +14,7 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Images/SImage.h"
-#include "Styling/CoreStyle.h"
+#include "Widgets/SToolTip.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/PointLightComponent.h"
@@ -25,7 +27,7 @@ namespace EquipmentUI
  const FLinearColor Gold(.77f,.60f,.31f);
  TSharedRef<STextBlock> Text(const FString& Value,int32 Size=14,FLinearColor Color=FLinearColor(.83f,.86f,.9f))
  {
-  return SNew(STextBlock).Text(FText::FromString(Value)).Font(FCoreStyle::GetDefaultFontStyle("Regular",Size)).ColorAndOpacity(Color).AutoWrapText(true);
+  return SNew(STextBlock).Text(FText::FromString(Value)).Font(URPGUIStyle::Get().TextFont(Size)).ColorAndOpacity(Color).AutoWrapText(true);
  }
  FString StatName(ERPGEquipmentSlot Slot)
  {
@@ -37,19 +39,26 @@ TSharedRef<SWidget> URPGEquipmentWidget::RebuildWidget()
  SetIsFocusable(true);
  TSharedPtr<SVerticalBox> Body;
  const FString Title = Kind == 0 ? TEXT("장비  /  EQUIPMENT") : Kind == 1 ? TEXT("가방  /  INVENTORY") : TEXT("대장장이  /  BLACKSMITH");
- auto Root = SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(EquipmentUI::Gold).Padding(1)
- [SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(.018f,.025f,.038f,.98f)).Padding(18)
-  [SAssignNew(Body,SVerticalBox)]];
+ const URPGUIStyle& UI = URPGUIStyle::Get();
+ auto Root = SNew(SOverlay)
+ +SOverlay::Slot().Padding(13)
+ [SNew(SBorder).BorderImage(&UI.Stone).BorderBackgroundColor(FLinearColor(.53f,.59f,.68f,.99f)).Padding(20)
+  [SAssignNew(Body,SVerticalBox)]]
+ +SOverlay::Slot()
+ [SNew(SScaleBox).Stretch(EStretch::UserSpecified).UserSpecifiedScale(UI.FrameScale)
+  .HAlign(HAlign_Fill).VAlign(VAlign_Fill).Visibility(EVisibility::HitTestInvisible)
+  [SNew(SImage).Image(&UI.WindowFrame)]];
  Body->AddSlot().AutoHeight().Padding(0,0,0,14)
  [SNew(SHorizontalBox)
-  +SHorizontalBox::Slot().FillWidth(1)[EquipmentUI::Text(Title,22,EquipmentUI::Gold)]
-  +SHorizontalBox::Slot().AutoWidth()[SNew(SButton).OnClicked_Lambda([this](){ if(auto* PC=Cast<ARPGPlayerController>(GetOwningPlayer())) { if(Kind==0) PC->ToggleEquipment(); else if(Kind==1) PC->ToggleInventory(); else PC->CloseTopEquipmentMenu(); } return FReply::Handled(); })[EquipmentUI::Text(TEXT("×"),20)]]];
- Body->AddSlot().AutoHeight().Padding(0,0,0,12)[SAssignNew(Totals,STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",14)).ColorAndOpacity(FLinearColor(.78f,.83f,.91f)).AutoWrapText(true)];
+  +SHorizontalBox::Slot().AutoWidth().Padding(0,0,10,0)[SNew(SImage).Image(Kind==0 ? &UI.Armor : Kind==1 ? &UI.Bag : &UI.Blade)]
+  +SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[EquipmentUI::Text(Title,19,UI.Gold())]
+  +SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(34).HeightOverride(34)[SNew(SButton).ButtonStyle(&UI.Dismiss).ToolTip(SNew(SToolTip).Font(UI.TextFont(14)).Text(FText::FromString(TEXT("닫기")))).OnClicked_Lambda([this](){ if(auto* PC=Cast<ARPGPlayerController>(GetOwningPlayer())) { if(Kind==0) PC->ToggleEquipment(); else if(Kind==1) PC->ToggleInventory(); else PC->CloseTopEquipmentMenu(); } return FReply::Handled(); })]]];
+ Body->AddSlot().AutoHeight().Padding(0,0,0,12)[SAssignNew(Totals,STextBlock).Font(URPGUIStyle::Get().TextFont(14)).ColorAndOpacity(FLinearColor(.78f,.83f,.91f)).AutoWrapText(true)];
  if(Kind==2)
  {
   Body->AddSlot().AutoHeight().Padding(0,0,0,12)[SNew(SHorizontalBox)
-   +SHorizontalBox::Slot().FillWidth(1)[SNew(SButton).OnClicked_Lambda([this](){ SetEnhancementTab(false); return FReply::Handled(); })[EquipmentUI::Text(TEXT("제작"),18)]]
-   +SHorizontalBox::Slot().FillWidth(1).Padding(8,0)[SNew(SButton).OnClicked_Lambda([this](){ SetEnhancementTab(true); return FReply::Handled(); })[EquipmentUI::Text(TEXT("강화"),18)]]];
+   +SHorizontalBox::Slot().FillWidth(1)[SNew(SButton).ButtonStyle(&UI.Action).HAlign(HAlign_Center).OnClicked_Lambda([this](){ SetEnhancementTab(false); return FReply::Handled(); })[EquipmentUI::Text(TEXT("제작"),18)]]
+   +SHorizontalBox::Slot().FillWidth(1).Padding(8,0)[SNew(SButton).ButtonStyle(&UI.Action).HAlign(HAlign_Center).OnClicked_Lambda([this](){ SetEnhancementTab(true); return FReply::Handled(); })[EquipmentUI::Text(TEXT("강화"),18)]]];
  }
  TSharedRef<SHorizontalBox> Main = SNew(SHorizontalBox);
  if(Kind==0)
@@ -61,7 +70,7 @@ TSharedRef<SWidget> URPGEquipmentWidget::RebuildWidget()
    +SVerticalBox::Slot().FillHeight(1)[SNew(SSpacer)]
    +SVerticalBox::Slot().AutoHeight().Padding(0,0,0,20)[SAssignNew(EquipmentSlots[1],SVerticalBox)]];
   Main->AddSlot().FillWidth(.44f).Padding(8,0)
-  [SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(.035f,.046f,.065f))
+  [SNew(SBorder).BorderImage(&UI.Slot).BorderBackgroundColor(FLinearColor(.55f,.60f,.7f)).Padding(7)
    [SNew(SScaleBox).Stretch(EStretch::ScaleToFit)[SAssignNew(PreviewImage,SImage).Image(&PreviewBrush)]]];
   Main->AddSlot().FillWidth(.28f)
   [SNew(SVerticalBox)
@@ -72,7 +81,7 @@ TSharedRef<SWidget> URPGEquipmentWidget::RebuildWidget()
  else Main->AddSlot().FillWidth(1)
  [SNew(SScrollBox)+SScrollBox::Slot()[SAssignNew(Items,SVerticalBox)]];
  Body->AddSlot().FillHeight(1)[Main];
- Body->AddSlot().AutoHeight().Padding(0,12,0,0)[SAssignNew(Notice,STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular",13)).ColorAndOpacity(EquipmentUI::Gold)];
+ Body->AddSlot().AutoHeight().Padding(0,12,0,0)[SAssignNew(Notice,STextBlock).AutoWrapText(true).Font(URPGUIStyle::Get().TextFont(13)).ColorAndOpacity(EquipmentUI::Gold)];
  Body->AddSlot().AutoHeight().Padding(0,8,0,0)[EquipmentUI::Text(Kind==2 ? TEXT("채광 → 제작  ·  사냥 → 강화  ·  Esc 닫기") : TEXT("우클릭 착용/해제  ·  P 장비  I 가방  ·  Esc 닫기"),11,FLinearColor(.48f,.55f,.65f))];
  return Root;
 }
@@ -93,39 +102,49 @@ void URPGEquipmentWidget::NativeTick(const FGeometry& Geometry,float DeltaSecond
  if(Kind==2 && !Progression->CanUseBlacksmith()) { if(auto* PC=Cast<ARPGPlayerController>(GetOwningPlayer())) PC->CloseMenus(); return; }
  if(!bRefreshPending) return;
  bRefreshPending=false;
+ const URPGUIStyle& UI = URPGUIStyle::Get();
  Items->ClearChildren();
  for(auto& SlotBox:EquipmentSlots) if(SlotBox) SlotBox->ClearChildren();
- const auto P=Progression->GetProfile();
+ const auto& P=Progression->GetProfileView();
  const auto* Data=Progression->GetEquipmentData();
  Totals->SetText(FText::FromString(Kind==0 ? FString::Printf(TEXT("근접 공격력 %.0f   방어력 %.0f\n이동속도 +%.1f%%   ·   LEVEL %d"),Progression->GetStat(ERPGStat::Melee),Progression->GetEquipmentBonus(ERPGEquipmentSlot::Armor),Progression->GetEquipmentBonus(ERPGEquipmentSlot::Boots)*100,P.Level)
-  : FString::Printf(TEXT("광석 %d   강화석 %d   보스 핵 %d\n약초 %d   ·   골드 %lld"),P.Materials[0],P.Materials[1],P.Materials[2],P.Herbs,P.Gold)));
+  : FString::Printf(TEXT("광석 %d   강화석 %d   보스 핵 %d\n잿불 결정 %d   ·   별빛 결정 %d\n약초 %d   ·   물약 %d   ·   골드 %lld"),P.Materials[0],P.Materials[1],P.Materials[2],P.Embers,P.StarCrystals,P.Herbs,P.Potions,P.Gold)));
  if(Kind==2 && !bEnhanceTab)
  {
   Items->AddSlot().AutoHeight().Padding(0,0,0,16)[EquipmentUI::Text(TEXT("제작용 광석: 햇살 초원 / 고대 숲 폐허에서 채광\n제작한 장비는 가방에 보관됩니다."))];
   for(int32 I=0;I<3;++I)
   {
    const auto Part=ERPGEquipmentSlot(I);
-   Items->AddSlot().AutoHeight().Padding(0,5)[SNew(SButton).IsEnabled(P.Materials[0]>=Data->OreCost).OnClicked_Lambda([this,Part](){ Progression->CraftEquipment(Part); return FReply::Handled(); })
-    [EquipmentUI::Text(FString::Printf(TEXT("[%s] 제작\n광석 %d / %d"),*URPGEquipmentData::SlotName(Part),P.Materials[0],Data->OreCost),17)]];
+   Items->AddSlot().AutoHeight().Padding(0,5)[SNew(SButton).ButtonStyle(&UI.Action).HAlign(HAlign_Center).IsEnabled(P.Materials[0]>=Data->OreCost).OnClicked_Lambda([this,Part](){ Progression->CraftEquipment(Part); return FReply::Handled(); })
+    [EquipmentUI::Text(FString::Printf(TEXT("[%s] 제작     ·     광석 %d / %d"),*URPGEquipmentData::SlotName(Part),P.Materials[0],Data->OreCost),17)]];
   }
   return;
  }
  if(Kind==1 || Kind==2)
-  Items->AddSlot().AutoHeight().Padding(0,0,0,12)[EquipmentUI::Text(Kind==1 ? TEXT("재료는 자동으로 합산됩니다.\n광석: 채광 / 강화석: 필드 몬스터\n보스 핵: 폐허의 수호자 (30%)") : TEXT("실패해도 강화 단계는 유지됩니다.\n+10 도전에는 보스 핵 1개가 추가로 필요합니다."),12)];
+  Items->AddSlot().AutoHeight().Padding(0,0,0,12)[EquipmentUI::Text(Kind==1 ? FString::Printf(TEXT("다음 장비까지 최대 %d마리   ·   미착용 장비는 로안에게 판매\n필드 적은 장비와 강화석, 수호자는 희귀 이상 장비를 줍니다."),URPGEquipmentData::GuaranteedKill-P.KillsWithoutGear) : TEXT("일반 강화는 실패해도 단계를 유지합니다.\n+4부터 기본 재료에 던전 결정을 더해 확정 강화할 수 있습니다."),12)];
  int32 Added=0;
  for(const auto& Item:P.Equipment)
  {
   if(Kind==0 && !Item.bEquipped) continue;
   ++Added;
   const float Factor=Item.Slot==ERPGEquipmentSlot::Boots ? 100.f : 1.f;
+  const float Total=Data->ItemBonus(Item,Item.Slot)*Factor;
+  const auto Ink=Data->GradeColor(Item.Grade);
+  const FString Name=Data->ItemName(Item)+(Kind!=0 && Item.bEquipped ? TEXT("   ·   착용") : TEXT(""));
+  FString Tooltip=Item.bEquipped ? TEXT("현재 착용 중") : TEXT("교체 시 능력치 변화");
+  if (!Item.bEquipped)
+   for (auto Stat : {ERPGEquipmentSlot::Weapon,ERPGEquipmentSlot::Armor,ERPGEquipmentSlot::Boots})
+   {
+    const float Diff=Progression->GetEquipmentBonus(Stat,&Item)-Progression->GetEquipmentBonus(Stat);
+    Tooltip += FString::Printf(TEXT("\n%s  %+.1f"),*EquipmentUI::StatName(Stat),Diff*(Stat==ERPGEquipmentSlot::Boots ? 100.f : 1.f));
+   }
   const float Base=Data->Bonus(Item.Slot,0)*Factor;
-  const float Total=Data->Bonus(Item.Slot,Item.Enhancement)*Factor;
-  const float Difference=Total-Progression->GetEquipmentBonus(Item.Slot)*Factor;
-  FString Description=FString::Printf(TEXT("[%s]  +%d %s\n%s  %.1f\n기본 %.1f  +  강화 %.1f"),*URPGEquipmentData::SlotName(Item.Slot),Item.Enhancement,Item.bEquipped ? TEXT("· 착용") : TEXT(""),*EquipmentUI::StatName(Item.Slot),Total,Base,Total-Base);
-  if(Kind==0) Description=FString::Printf(TEXT("[%s] +%d\n%s %.1f\n기본 %.1f\n강화 +%.1f"),*URPGEquipmentData::SlotName(Item.Slot),Item.Enhancement,*EquipmentUI::StatName(Item.Slot),Total,Base,Total-Base);
-  FString Tooltip=FString::Printf(TEXT("착용 장비 대비 %+.1f\n%s\n실패 보정 %d회 · 현재 성공 확률 %d%%"),Difference,*EquipmentUI::StatName(Item.Slot),Item.Failures,URPGEquipmentData::Chance(Item));
+  const float Upgrade=Data->Bonus(Item.Slot,Item.Enhancement)*Factor-Base;
+  Tooltip+=FString::Printf(TEXT("\n기본 %.1f  ·  등급 +%.1f  ·  강화 +%.1f\n판매가 %d 골드"),Base,FMath::Max(0.f,Total-Base-Upgrade),Upgrade,Data->SalePrice(Item));
+  if (Item.Enhancement<10) Tooltip += FString::Printf(TEXT("\n실패 보정 %d회 · 현재 성공 확률 %d%%"),Item.Failures,Data->Chance(Item));
   TSharedRef<SVerticalBox> Row=SNew(SVerticalBox);
-  Row->AddSlot().AutoHeight()[EquipmentUI::Text(Description,14)];
+  Row->AddSlot().AutoHeight().Padding(0,0,0,5)[EquipmentUI::Text(Name,15,Ink)];
+  Row->AddSlot().AutoHeight()[EquipmentUI::Text(Data->ItemStats(Item).Replace(TEXT("  ·  "),Kind==0 ? TEXT("\n") : TEXT("  ·  ")),14)];
   if(Kind==2)
   {
    const int32 Chance=URPGEquipmentData::Chance(Item);
@@ -135,23 +154,36 @@ void URPGEquipmentWidget::NativeTick(const FGeometry& Geometry,float DeltaSecond
    const int32 CoreCost=Target==10 ? FMath::Max(1,Data->FinalCoreCost) : 0;
    if(Target<=10)
    {
-    Row->AddSlot().AutoHeight().Padding(0,8)[EquipmentUI::Text(FString::Printf(TEXT("+%d: %.1f → %.1f\n성공 %d%% · 실패 후 %d%%\n강화석 %d / %lld   보스 핵 %d / %d"),Target,Total,Data->Bonus(Item.Slot,Target)*Factor,Chance,URPGEquipmentData::Chance(Failed),P.Materials[1],Cost,P.Materials[2],CoreCost),13,EquipmentUI::Gold)];
-    Row->AddSlot().AutoHeight()[SNew(SButton).IsEnabled(P.Materials[1]>=Cost && P.Materials[2]>=CoreCost).OnClicked_Lambda([this,Id=Item.Id](){ Progression->EnhanceEquipment(Id); return FReply::Handled(); })[EquipmentUI::Text(TEXT("강화 시도"),15)]];
+    Row->AddSlot().AutoHeight().Padding(0,8)[EquipmentUI::Text(FString::Printf(TEXT("+%d: %.1f → %.1f\n성공 %d%% · 실패 후 %d%%\n강화석 %d / %lld   보스 핵 %d / %d"),Target,Total,Data->ItemBonus(Item,Item.Slot,1)*Factor,Chance,URPGEquipmentData::Chance(Failed),P.Materials[1],Cost,P.Materials[2],CoreCost),13,EquipmentUI::Gold)];
+    TSharedRef<SHorizontalBox> Actions=SNew(SHorizontalBox);
+    Row->AddSlot().AutoHeight()[Actions];
+    Actions->AddSlot().FillWidth(1)[SNew(SButton).ButtonStyle(&UI.Action).HAlign(HAlign_Center).IsEnabled(P.Materials[1]>=Cost && P.Materials[2]>=CoreCost).OnClicked_Lambda([this,Id=Item.Id](){ Progression->EnhanceEquipment(Id); return FReply::Handled(); })[EquipmentUI::Text(TEXT("일반 강화 시도"),15)]];
+    if (Target>=4)
+    {
+     const int32 Embers=Data->EmberCost(Target), Stars=Data->StarCost(Target);
+     FString Caption=TEXT("확정 강화");
+     if (Embers) Caption+=FString::Printf(TEXT(" + 잿불 결정 %d"),Embers);
+     if (Stars) Caption+=FString::Printf(TEXT(" + 별빛 결정 %d"),Stars);
+     Actions->AddSlot().FillWidth(2.2f).Padding(6,0,0,0)[SNew(SButton).ButtonStyle(&UI.Action).HAlign(HAlign_Center)
+      .IsEnabled(P.Materials[1]>=Cost && P.Materials[2]>=CoreCost && P.Embers>=Embers && P.StarCrystals>=Stars)
+      .OnClicked_Lambda([this,Id=Item.Id](){Progression->TemperEquipment(Id);return FReply::Handled();})
+      [EquipmentUI::Text(Caption,14,UI.Gold())]];
+    }
    }
    else Row->AddSlot().AutoHeight()[EquipmentUI::Text(TEXT("최대 강화 달성"),15,EquipmentUI::Gold)];
   }
   auto Container=Kind==0 ? EquipmentSlots[int32(Item.Slot)] : Items;
   Container->AddSlot().AutoHeight().Padding(0,0,0,12)
-  [SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(Item.bEquipped ? FLinearColor(.065f,.070f,.078f) : FLinearColor(.035f,.044f,.057f)).Padding(12).ToolTipText(FText::FromString(Tooltip))
+  [SNew(SBorder).BorderImage(&UI.Slot).BorderBackgroundColor(Item.Grade==ERPGGrade::Common ? FLinearColor::White : Ink*1.45f + FLinearColor(.36f,.36f,.36f,0.f)).Padding(12).ToolTip(SNew(SToolTip).Font(UI.TextFont(14)).Text(FText::FromString(Tooltip)))
    .OnMouseButtonDown_Lambda([this,Id=Item.Id](const FGeometry&,const FPointerEvent& Event){ return Event.GetEffectingButton()==EKeys::RightMouseButton && Kind!=2 ? SelectItem(Id) : FReply::Unhandled(); })[Row]];
  }
  if(Kind==0)
   for(int32 I=0;I<3;++I)
   {
    bool Found=false; for(const auto& Item:P.Equipment) if(Item.bEquipped && int32(Item.Slot)==I) Found=true;
-   if(!Found) EquipmentSlots[I]->AddSlot().AutoHeight().Padding(0,0,0,12)[SNew(SBorder).Padding(12)[EquipmentUI::Text(TEXT("[")+URPGEquipmentData::SlotName(ERPGEquipmentSlot(I))+TEXT("]\n미착용"),15)]];
+   if(!Found) EquipmentSlots[I]->AddSlot().AutoHeight().Padding(0,0,0,12)[SNew(SBorder).BorderImage(&UI.Slot).Padding(12)[EquipmentUI::Text(TEXT("[")+URPGEquipmentData::SlotName(ERPGEquipmentSlot(I))+TEXT("]\n미착용"),15)]];
   }
- else if(Added==0) Items->AddSlot().AutoHeight()[EquipmentUI::Text(TEXT("보유 장비가 없습니다.\n광석을 모아 대장장이에게 제작하세요."),15)];
+ else if(Added==0) Items->AddSlot().AutoHeight()[EquipmentUI::Text(TEXT("보유 장비가 없습니다.\n필드에서 사냥하거나 광석을 모아 제작하세요."),15)];
 }
 FReply URPGEquipmentWidget::SelectItem(FGuid Id)
 {

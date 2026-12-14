@@ -53,6 +53,13 @@ bool FAuroraMeleeTest::RunTest(const FString& Parameters)
 			AddInfo(FString::Printf(TEXT("%s: %.3fs"), *Animation->GetName(), Animation->GetPlayLength()));
 		}
 	}
+	TestEqual(TEXT("Dodge supports eight directions"),Player->DirectionalDodges.Num(),8);
+	for (int32 Index=1;Index<Player->DirectionalDodges.Num();++Index)
+	{
+		UAnimSequenceBase* Clip=Player->DirectionalDodges[Index];
+		if (TestNotNull(TEXT("Directional roll exists"),Clip))
+			TestEqual(TEXT("Directional roll skeleton"),Clip->GetSkeleton(),Player->DodgeAnimation->GetSkeleton());
+	}
 	Player->StartFire();
 	TestEqual(TEXT("First click starts first attack"), Player->GetComboStep(), 1);
 	Player->UpdateMelee(Player->AttackDuration + 0.01f);
@@ -127,6 +134,17 @@ bool FAuroraMeleeTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Cannot attack during dodge"), Player->bMeleeAttacking);
 	Player->EndDodge();
 	TestTrue(TEXT("Dodge ends at rest"), Player->GetVelocity().IsNearlyZero());
+	Player->ResetDodgeCooldown();
+	Player->CachedMoveDirection = FVector::RightVector;
+	Player->Dodge();
+	TestTrue(TEXT("Side dodge preserves facing"), Player->GetActorForwardVector().Equals(FVector::ForwardVector));
+	auto* Roll = CastChecked<UTPSLayeredAnimInstance>(Player->GetMesh()->GetAnimInstance());
+	TestTrue(TEXT("Side dodge uses matching clip"), Roll->GetCurrentSequence()->GetName().EndsWith(TEXT("_Right")));
+	Player->CachedMoveDirection = FVector::RightVector;
+	Player->EndDodge();
+	TestTrue(TEXT("Held direction carries into walking speed"), Player->GetVelocity().Equals(FVector::RightVector * Player->WalkSpeed, .1));
+	Player->CachedMoveDirection = FVector::ZeroVector;
+	Player->GetCharacterMovement()->StopMovementImmediately();
 
 	FActorSpawnParameters Spawn;
 	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -142,9 +160,12 @@ bool FAuroraMeleeTest::RunTest(const FString& Parameters)
 	Player->BeginMeleeAttack(false);
 	const float Before = Enemy->HealthComponent->GetCurrentHealth();
 	Player->TraceMeleeHit();
+	TestTrue(TEXT("First contact holds the swing"), Player->HitStop > 0.f);
+	TestEqual(TEXT("One damage label"), Player->GetHitNumbers().Num(), 1);
 	TestTrue(TEXT("Collision sweep finds enemy"), Player->HitActors.Contains(Enemy));
 	TestEqual(TEXT("Nearby enemy takes melee damage"), Enemy->HealthComponent->GetCurrentHealth(), Before - Player->LightAttackDamage);
 	Player->TraceMeleeHit();
+	TestEqual(TEXT("Repeated traces have no feedback"), Player->GetHitNumbers().Num(), 1);
 	TestEqual(TEXT("Each swing hits an enemy only once"), Enemy->HealthComponent->GetCurrentHealth(), Before - Player->LightAttackDamage);
 	Enemy->SetActorLocation(FVector(500, 0, 100));
 	Player->BeginMeleeAttack(false);

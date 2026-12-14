@@ -31,6 +31,20 @@ class UNREALTPS_API ATPSCharacter : public ACharacter
 
 public:
 	ATPSCharacter();
+	struct FHitNumber
+	{
+		FVector Position;
+		float Amount;
+		float Time;
+		bool bFinisher;
+		bool bMelee;
+	};
+	const TArray<FHitNumber>& GetHitNumbers() const { return HitNumbers; }
+	void ConfirmImpact(class AEnemyCharacter* Enemy, float AppliedDamage);
+	void TryPerfectDodge();
+	bool ShowPerfectDodge() const;
+	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
  virtual void PossessedBy(AController* NewController) override;
  UFUNCTION(BlueprintPure, Category="RPG") URPGProgressionComponent* GetProgression() const;
  UFUNCTION(BlueprintPure, Category="RPG") UStaminaComponent* GetStamina() const { return StaminaComponent; }
@@ -258,6 +272,8 @@ protected:
 	float DamageFlashDuration = 0.2f;
 
 private:
+	UPROPERTY() TArray<TObjectPtr<UAnimSequenceBase>> DirectionalDodges;
+	float AttackFacingYaw = 0.f;
 	void StartHeavyCharge();
 	void StopHeavyCharge();
 	void BeginMeleeAttack(bool bHeavy, int32 Step = 0);
@@ -327,6 +343,21 @@ private:
 	FVector CachedMoveDirection = FVector::ZeroVector;
 	float RecoilPitchOffset = 0.0f;
 	float RecoilYawOffset = 0.0f;
+	UPROPERTY() TObjectPtr<class UParticleSystem> ContactEffect;
+	UPROPERTY() TObjectPtr<class USoundBase> ContactSound;
+	UPROPERTY(EditDefaultsOnly, Category="Feedback", meta=(ClampMin="0", ClampMax="2"))
+	float ImpactCameraScale = 1.f;
+	TArray<FHitNumber> HitNumbers;
+	bool bMeleeContact = false;
+	bool bImpactPlayed = false;
+	float HitStop = 0.f;
+	float CameraImpulse = 0.f;
+	float ImpactTime = -1.f;
+	float PerfectWindowEnd = -1.f;
+	float PerfectLabelEnd = -1.f;
+	bool bOwnsSlowMotion = false;
+	FTimerHandle PerfectTimer;
+	void EndPerfectDodge();
 	float DamageFlashAlpha = 0.0f;
 	float DefaultGroundFriction = 8.0f;
 	float DefaultBrakingDeceleration = 2000.0f;
