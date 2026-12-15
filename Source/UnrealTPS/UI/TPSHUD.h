@@ -16,6 +16,7 @@ public:
 
 protected:
 	UPROPERTY(Transient) TObjectPtr<class UTexture2D> MapTerrain;
+	void DrawAtlas(const class ATPSCharacter* Player);
 	void DrawMinimap(const class ATPSCharacter* Player, float Scale, bool bArena);
 	void DrawArt(const struct FSlateBrush& Art, FVector2D Pos, FVector2D Size, FLinearColor Tint=FLinearColor::White, float Fraction=1.f);
 	void DrawStone(FVector2D Pos, FVector2D Size, float Scale);

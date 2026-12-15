@@ -5,7 +5,29 @@
 #include "RPGSkillData.generated.h"
 
 UENUM(BlueprintType)
-enum class ERPGSkill : uint8 { IceDash, FrostNova, IceBarrier, EternalWinter, Count UMETA(Hidden) };
+enum class ERPGSkill : uint8
+{
+	IceDash, FrostNova, IceBarrier, EternalWinter,
+	MultiShot, PiercingShot, ExplosiveArrow, ArrowRain,
+	Count UMETA(Hidden)
+};
+
+namespace RPGSkills
+{
+	inline constexpr int32 SlotCount = 4;
+	inline constexpr ERPGSkill Sword[] = {ERPGSkill::IceDash, ERPGSkill::FrostNova, ERPGSkill::IceBarrier, ERPGSkill::EternalWinter};
+	inline constexpr ERPGSkill Bow[] = {ERPGSkill::MultiShot, ERPGSkill::PiercingShot, ERPGSkill::ExplosiveArrow, ERPGSkill::ArrowRain};
+	inline ERPGSkill ForSlot(bool Archer, int32 Slot)
+	{
+		return Slot >= 0 && Slot < SlotCount ? (Archer ? Bow[Slot] : Sword[Slot]) : ERPGSkill::Count;
+	}
+	inline int32 SlotOf(bool Archer, ERPGSkill Skill)
+	{
+		for (int32 Slot = 0; Slot < SlotCount; ++Slot)
+			if (ForSlot(Archer, Slot) == Skill) return Slot;
+		return INDEX_NONE;
+	}
+}
 
 USTRUCT(BlueprintType)
 struct FRPGSkillDefinition
@@ -36,6 +58,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.1")) float BarrierSeconds = 6.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.1")) float WinterInterval = .75f;
 	static constexpr int32 WinterPulses = 5;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Archer") FRPGSkillDefinition MultiShot;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Archer") FRPGSkillDefinition PiercingShot;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Archer") FRPGSkillDefinition ExplosiveArrow;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Archer") FRPGSkillDefinition ArrowRain;
+	static constexpr int32 RainPulses = 5;
+	static constexpr float RainInterval = .6f;
+	static constexpr float RainRadius = 480.f;
+	static constexpr float BlastRadius = 320.f;
 	float ShieldFraction(int32 Rank) const { return .3f + .1f * FMath::Clamp(Rank - 1, 0, 2); }
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", ClampMax="0.9")) float SlowFraction = 0.3f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0")) float SlowDuration = 2.f;

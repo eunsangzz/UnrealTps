@@ -35,6 +35,7 @@ FString ARPGTownNPC::Title() const
 	{
 	case ERPGTownRole::Merchant: return TEXT("상인 로안");
 	case ERPGTownRole::Alchemist: return TEXT("연금술사 세라");
+	case ERPGTownRole::Apothecary: return GetWorld()->GetMapName().EndsWith(TEXT("RPG_StarGrove")) ? TEXT("약사 루나") : TEXT("약사 이든");
 	case ERPGTownRole::Ranger: return TEXT("정찰대장 카일");
 	default: return FString();
 	}
@@ -52,7 +53,7 @@ bool ARPGTownNPC::CanInteract_Implementation(APawn* Interactor) const
 FString ARPGTownNPC::GetInteractionText_Implementation(APawn*) const
 {
 	const TCHAR* Action = Service==ERPGTownRole::Merchant ? TEXT("장비 판매 / 강화석 구매")
-		: Service==ERPGTownRole::Alchemist ? TEXT("회복 물약 조제") : TEXT("사냥 의뢰 / 보상");
+		: Service==ERPGTownRole::Alchemist ? TEXT("회복 물약 조제") : Service==ERPGTownRole::Apothecary ? TEXT("회복 물약 구매") : TEXT("메인 퀘스트 / 토벌 의뢰");
 	return FString::Printf(TEXT("[F] %s   ·   %s"), *Title(), Action);
 }
 void ARPGTownNPC::Interact_Implementation(APawn* Interactor)

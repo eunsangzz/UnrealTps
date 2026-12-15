@@ -13,6 +13,7 @@
 #include "../Character/TPSCharacter.h"
 #include "../RPG/RPGPlayerController.h"
 #include "../RPG/RPGProgressionComponent.h"
+#include "RPGTestProfile.h"
 #include "../RPG/RPGSaveSubsystem.h"
 #include "../Components/HealthComponent.h"
 
@@ -41,7 +42,7 @@ bool FRPGQuestVerify::Update()
 		Test->TestEqual(TEXT("Six harvest nodes placed"),QuestHerbs.Num(),6);
 		if (!Test->TestTrue(TEXT("Quest NPC placed"),QuestNPC.IsValid()) || QuestHerbs.Num()!=6) return true;
 		QuestHerbs.Sort([](const auto& A,const auto& B){ return A->GetActorLocation().X < B->GetActorLocation().X; });
-		Progression->RestoreProfile(FRPGProfile());
+		Progression->RestoreProfile(RPGTestFreshProfile(Progression->GetProfileView()));
 		Approach(QuestNPC.Get());
 		Test->TestTrue(TEXT("F targets nearby NPC"),PC->GetInteractionTarget()==QuestNPC.Get());
 		PC->Interact();
@@ -95,7 +96,7 @@ bool FRPGQuestVerify::Update()
 		auto* Saved = Cast<URPGSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot,0));
 		if (Test->TestNotNull(TEXT("Quest autosaved"),Saved))
 		{
-			Progression->RestoreProfile(FRPGProfile());
+			Progression->RestoreProfile(RPGTestFreshProfile(Progression->GetProfileView()));
 			Test->TestTrue(TEXT("Restore saved quest"),Progression->RestoreProfile(Saved->Profile));
 			Test->TestEqual(TEXT("Restored completed state"),Progression->GetProfile().HerbQuestState,2);
 			Test->TestFalse(TEXT("Restored completion prevents repeated reward"),Progression->CompleteHerbQuest());

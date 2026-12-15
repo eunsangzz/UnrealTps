@@ -143,6 +143,9 @@ private:
 	double FreezeEnds = 0;
 	float SlowFraction = 0;
 	bool bWasFrozen = false;
+protected:
+	void ClearFreezeForDuel() { FreezeEnds=0; UpdateCrowdControl(); }
+private:
 	UPROPERTY() TObjectPtr<class UParticleSystem> FrozenEffectTemplate;
 	UPROPERTY() TObjectPtr<class UParticleSystemComponent> FrozenEffect;
 	void ConfigureForEnemyType();

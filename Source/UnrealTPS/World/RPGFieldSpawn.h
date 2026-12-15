@@ -11,6 +11,7 @@ class UNREALTPS_API ARPGFieldSpawn : public AActor
 public:
 	ARPGFieldSpawn();
 	virtual void Tick(float DeltaTime) override;
+	UPROPERTY(EditAnywhere, Category="Field") TObjectPtr<class USkeletalMesh> LocalSkin;
 	UPROPERTY(EditAnywhere, Category="Field") TSubclassOf<class AEnemyCharacter> EnemyClass;
 	UPROPERTY(EditAnywhere, Category="Field", meta=(ClampMin="1", ClampMax="50")) int32 EnemyLevel = 1;
 	UPROPERTY(EditAnywhere, Category="Field", meta=(ClampMin="0.1")) float RespawnDelay = 30.f;

@@ -54,7 +54,7 @@ public:
 	float GetHealthPercent() const;
 
 	UFUNCTION(BlueprintCallable, Category = "Health")
-	void SetMaxHealth(float NewMaxHealth);
+	void SetMaxHealth(float NewMaxHealth, bool bKeepFraction = false);
 
 	UFUNCTION(BlueprintPure, Category = "Health")
 	float GetCurrentHealth() const { return CurrentHealth; }

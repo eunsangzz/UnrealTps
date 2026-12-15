@@ -1,6 +1,8 @@
 #include "RPGFieldSpawn.h"
 #include "RPGWorldGameMode.h"
 #include "RPGRegion.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "../Enemy/EnemyCharacter.h"
 #include "../Components/HealthComponent.h"
 #include "../Components/EnemyCombatComponent.h"
@@ -36,6 +38,9 @@ void ARPGFieldSpawn::Tick(float DeltaTime)
 	const int32 Level = FMath::Clamp(EnemyLevel, Region->MinLevel, Region->MaxLevel);
 	AEnemyCharacter* Enemy = GetWorld()->SpawnActorDeferred<AEnemyCharacter>(EnemyClass, GetActorTransform(), nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
 	if (!Enemy) return;
+	if (LocalSkin && Enemy->GetMesh()->GetSkeletalMeshAsset() &&
+		LocalSkin->GetSkeleton()==Enemy->GetMesh()->GetSkeletalMeshAsset()->GetSkeleton())
+		Enemy->GetMesh()->SetSkeletalMeshAsset(LocalSkin);
 	Enemy->FieldRegion = Region;
 	Enemy->FieldLeashRadius = LeashRadius;
 	Enemy->EnemyLevel = Level;

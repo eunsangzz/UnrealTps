@@ -1,8 +1,10 @@
 #include "RPGDungeon.h"
+#include "RPGSecretPassage.h"
 #include "../Character/TPSCharacter.h"
 #include "../Components/HealthComponent.h"
 #include "../Components/RPGSkillComponent.h"
 #include "../Enemy/DungeonSentinel.h"
+#include "../Enemy/DungeonBoss.h"
 #include "../RPG/RPGPlayerController.h"
 #include "../RPG/RPGProgressionComponent.h"
 #include "Components/PointLightComponent.h"
@@ -29,13 +31,30 @@ ADungeonPortal::ADungeonPortal()
 void ADungeonPortal::BeginPlay()
 {
 	Super::BeginPlay();
-	Beacon->SetLightColor(Route==EDungeonRoute::Mine ? FLinearColor(1,.25f,.045f) : FLinearColor(.2f,.58f,1));
+	Beacon->SetLightColor(IsEmberRoute() ? FLinearColor(1,.25f,.045f) : FLinearColor(.2f,.58f,1));
 }
+bool ADungeonPortal::IsEmberRoute() const
+{
+	return Route==EDungeonRoute::Canyon || Route==EDungeonRoute::Mine || Route==EDungeonRoute::Pit;
+}
+
 FString ADungeonPortal::Label() const
 {
-	if (Route==EDungeonRoute::Mine) return TEXT("잿불 광산  Lv.7~9");
-	if (Route==EDungeonRoute::Sanctum) return TEXT("별빛 성소  Lv.10~12");
-	return TEXT("바람숲 마을 귀환");
+	if (const auto* Cave=FSecretCave::Inside(GetWorld()))
+		return Cave->Region==1 ? TEXT("불씨 협곡으로 나가기") : TEXT("별내림 숲으로 나가기");
+	switch (Route)
+	{
+	case EDungeonRoute::Canyon: return TEXT("불씨 협곡  Lv.5~9");
+	case EDungeonRoute::Grove: return TEXT("별내림 숲  Lv.8~12");
+	case EDungeonRoute::Mine: return TEXT("잿불 광산  Lv.7~9");
+	case EDungeonRoute::Sanctum: return TEXT("별빛 성소  Lv.10~12");
+	case EDungeonRoute::Pit: return TEXT("숯불 갱도  Lv.6~7");
+	case EDungeonRoute::Vault: return TEXT("달그늘 묘실  Lv.9~10");
+	case EDungeonRoute::Home: return TEXT("바람숲 마을 귀환");
+	default:
+		const auto* Mode=GetWorld()->GetAuthGameMode<ARPGDungeonMode>();
+		return Mode && Mode->IsSanctum() ? TEXT("달샘 마을 귀환") : TEXT("화롯골 귀환");
+	}
 }
 bool ADungeonPortal::CanInteract_Implementation(APawn* Pawn) const
 {
@@ -50,16 +69,41 @@ bool ADungeonPortal::CanInteract_Implementation(APawn* Pawn) const
 }
 FString ADungeonPortal::GetInteractionText_Implementation(APawn*) const
 {
-	if (Route==EDungeonRoute::Mine) return TEXT("[F] 잿불 광산  ·  권장 Lv.7~9   /   잿불 결정");
-	if (Route==EDungeonRoute::Sanctum) return TEXT("[F] 별빛 성소  ·  권장 Lv.10~12   /   별빛 결정");
-	return TEXT("[F] 바람숲 마을로 귀환");
+	return TEXT("[F] ")+Label();
 }
 void ADungeonPortal::Interact_Implementation(APawn* Pawn)
 {
 	if (!CanInteract_Implementation(Pawn)) return;
+	if (const auto* Cave=FSecretCave::Inside(GetWorld()))
+	{
+		bTravelling=true;
+		UGameplayStatics::OpenLevel(this,ARPGWorldGameMode::TownLevel(Cave->Region),true,TEXT("CaveExit=1"));
+		return;
+	}
+	FName Map;
+	switch (Route)
+	{
+	case EDungeonRoute::Canyon: Map=TEXT("RPG_EmberCanyon"); break;
+	case EDungeonRoute::Grove: Map=TEXT("RPG_StarGrove"); break;
+	case EDungeonRoute::Mine: Map=TEXT("RPG_EmberMine"); break;
+	case EDungeonRoute::Sanctum: Map=TEXT("RPG_StarSanctum"); break;
+	case EDungeonRoute::Pit: Map=TEXT("RPG_CinderPit"); break;
+	case EDungeonRoute::Vault: Map=TEXT("RPG_MoonVault"); break;
+	case EDungeonRoute::Home: Map=TEXT("RPG_Adventure"); break;
+	default:
+		const auto* Mode=GetWorld()->GetAuthGameMode<ARPGDungeonMode>();
+		if (!Mode) return;
+		Map=Mode->IsSanctum() ? TEXT("RPG_StarGrove") : TEXT("RPG_EmberCanyon");
+	}
 	bTravelling=true;
-	const TCHAR* Map=Route==EDungeonRoute::Mine ? TEXT("RPG_EmberMine") : Route==EDungeonRoute::Sanctum ? TEXT("RPG_StarSanctum") : TEXT("RPG_Adventure");
-	UGameplayStatics::OpenLevel(this,FName(Map));
+	UGameplayStatics::OpenLevel(this,Map);
+}
+
+FString ARPGDungeonMode::DungeonName() const
+{
+	return URPGProgressionComponent::TripName(bSmall ?
+		(bStars ? ERPGExpedition::MoonVault : ERPGExpedition::CinderPit) :
+		(bStars ? ERPGExpedition::StarSanctum : ERPGExpedition::EmberMine));
 }
 
 ARPGDungeonMode::ARPGDungeonMode()
@@ -68,7 +112,9 @@ ARPGDungeonMode::ARPGDungeonMode()
 }
 void ARPGDungeonMode::StartPlay()
 {
-	bStars=GetWorld()->GetMapName().EndsWith(TEXT("RPG_StarSanctum"));
+	const FString Map=GetWorld()->GetMapName();
+	bStars=Map.EndsWith(TEXT("RPG_StarSanctum")) || Map.EndsWith(TEXT("RPG_MoonVault"));
+	bSmall=Map.EndsWith(TEXT("RPG_CinderPit")) || Map.EndsWith(TEXT("RPG_MoonVault"));
 	Super::StartPlay();
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 		if (It->ActorHasTag(TEXT("DungeonDoor"))) Doors.Add(*It);
@@ -88,21 +134,34 @@ void ARPGDungeonMode::SetDoors()
 		Door->SetActorEnableCollision(Closed);
 	}
 }
+ADuelBoss* ARPGDungeonMode::GetDuelBoss() const { return Boss.Get(); }
+
 void ARPGDungeonMode::PrepareRoom()
 {
 	bFighting=false;
 	Group.Reset();
+	Boss=nullptr;
 	SetDoors();
 	if (IsComplete()) return;
-	for (int32 I=0; I<(Room==1 ? 2 : 1); ++I)
+	if (Room==2)
 	{
-		const FVector Spot=RoomCenter()+FVector(300+(I*230),Room==1 ? (I ? 455 : -455) : 0,148);
+		FActorSpawnParameters Spawn;
+		Spawn.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Boss=GetWorld()->SpawnActor<ADungeonBoss>(bStars ? AStarJudge::StaticClass() : AEmberLord::StaticClass(),
+			RoomCenter()+FVector(300,0,173),FRotator(0,180,0),Spawn);
+		return;
+	}
+	const bool Elite=bSmall && Room==1;
+	const int32 Count=(bSmall ? Room==0 : Room==1) ? 2 : 1;
+	for (int32 I=0; I<Count; ++I)
+	{
+		const FVector Spot=RoomCenter()+FVector(300+(I*230),Count==2 ? (I ? 455 : -455) : 0,148);
 		const FTransform Pose(FRotator(0,180,0),Spot);
 		auto* Mob=GetWorld()->SpawnActorDeferred<ADungeonSentinel>(
 			bStars ? AStarOracle::StaticClass() : ADungeonSentinel::StaticClass(),Pose,nullptr,nullptr,ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 		if (Mob)
 		{
-			Mob->Setup(Level(),I,Room==2);
+			Mob->Setup(Level(),I,Elite);
 			Group.Add(Mob);
 			Mob->FinishSpawning(Pose);
 		}
@@ -110,7 +169,7 @@ void ARPGDungeonMode::PrepareRoom()
 }
 int32 ARPGDungeonMode::Remaining() const
 {
-	int32 Count=0;
+	int32 Count=IsValid(Boss) && !Boss->HealthComponent->IsDead() ? 1 : 0;
 	for (ADungeonSentinel* Mob : Group) if (IsValid(Mob) && !Mob->HealthComponent->IsDead()) ++Count;
 	return Count;
 }
@@ -137,6 +196,7 @@ void ARPGDungeonMode::Tick(float Dt)
 	{
 		bFighting=true;
 		SetDoors();
+		if (IsValid(Boss)) Boss->Engage(Player);
 		for (ADungeonSentinel* Mob : Group) if (IsValid(Mob) && !Mob->HealthComponent->IsDead()) Mob->Engage();
 	}
 }
@@ -146,6 +206,7 @@ void ARPGDungeonMode::RespawnInTown(AController* PC)
 	auto* Player=Cast<ATPSCharacter>(PC->GetPawn());
 	if (!Player || !Player->IsDead()) return;
 	bFighting=false;
+	if (IsValid(Boss)) Boss->ResetFight();
 	for (ADungeonSentinel* Mob : Group) if (IsValid(Mob) && !Mob->HealthComponent->IsDead()) Mob->ResetFight();
 	SetDoors();
 	Super::RespawnInTown(PC);

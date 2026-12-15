@@ -215,7 +215,7 @@ bool FGuardianFlowStep::Update()
 	auto* Mode=W->GetAuthGameMode<ARPGBossGameMode>();
 	if (Stage==0)
 	{
-		FRPGProfile Profile; Profile.Level=5; Profile.StatPoints=12; Profile.SkillPoints=2; Profile.Gold=73; Profile.Herbs=4; Profile.HerbQuestState=1; Profile.SkillRanks={1,1,0,0};
+		auto Profile=P->GetProgression()->GetProfile(); Profile.Level=5; Profile.StatPoints=12; Profile.SkillPoints=2; Profile.Gold=73; Profile.Herbs=4; Profile.HerbQuestState=1; Profile.SkillRanks={1,1,0,0};
 		FRPGEquipmentInstance Gear; Gear.Id=FGuid::NewGuid(); Gear.Slot=ERPGEquipmentSlot::Armor; Gear.Enhancement=3; Gear.Failures=2; Gear.bEquipped=true; Profile.Equipment.Add(Gear); Profile.Materials={8,9,0};
 		Test->TestTrue(TEXT("Valid level five profile"),P->GetProgression()->RestoreProfile(Profile)); P->GetProgression()->GrantGold(1);
 		TravelProfile=P->GetProgression()->GetProfile();
@@ -360,7 +360,7 @@ public:
 		ARuinsGuardian* B=Mode->GetBoss();
 		if (Started<0)
 		{
-			FRPGProfile Profile; Profile.Level=5; Profile.Investments={4,4,0,4}; Profile.SkillRanks={2,2,0,0};
+			auto Profile=P->GetProgression()->GetProfile(); Profile.Level=5; Profile.Investments={4,4,0,4}; Profile.SkillRanks={2,2,0,0};
 			P->GetProgression()->RestoreProfile(Profile);
 			P->GetHealthComponent()->Heal(500);
 			P->SetActorLocation(FVector(-1450,0,110));

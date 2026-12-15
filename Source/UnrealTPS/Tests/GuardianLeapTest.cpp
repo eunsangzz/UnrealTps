@@ -10,6 +10,7 @@
 #include "../Enemy/RuinsGuardian.h"
 #include "../Character/TPSCharacter.h"
 #include "../Components/HealthComponent.h"
+#include "../Components/DuelComponents.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGuardianLeapTest,"UnrealTPS.Boss.LeapSlam",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FGuardianLeapTest::RunTest(const FString&)
@@ -100,6 +101,11 @@ bool FGuardianLeapTest::RunTest(const FString&)
 	Reset(); B->BeginAttack(EGuardianAttack::LeapSlam); B->Tick(1.f); B->AbortEncounter();
 	TestTrue(TEXT("Aborting also restores walking movement"),B->GetCharacterMovement()->MovementMode==MOVE_Walking);
 	B->GetCharacterMovement()->DisableMovement();
+	Reset(); B->BeginAttack(EGuardianAttack::LeapSlam); B->Tick(1.f);
+	for (int32 I=0;I<9;I++) B->RegisterHit(EStaggerHit::Heavy);
+	TestTrue(TEXT("Airborne break waits for landing"),B->bLeapInFlight && !B->Stagger->IsBroken());
+	B->Tick(.52f);
+	TestTrue(TEXT("Landing restores mesh and triggers break"),!B->bLeapInFlight && B->Phase==EGuardianPhase::StaggerEnter);
 	Reset(); B->BeginAttack(EGuardianAttack::LeapSlam); B->Tick(1.f); B->HealthComponent->Die();
 	TestTrue(TEXT("Death clears flight and grounds corpse"),!B->bLeapInFlight && B->GetActorLocation().Equals(FVector(0,0,157),.1f));
 	TestEqual(TEXT("Death clears warning"),B->Telegraph->GetInstanceCount(),0);

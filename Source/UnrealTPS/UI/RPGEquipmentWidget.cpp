@@ -5,6 +5,7 @@
 #include "../RPG/RPGPlayerState.h"
 #include "../RPG/RPGProgressionComponent.h"
 #include "../Character/TPSCharacter.h"
+#include "Animation/AnimSequenceBase.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SSpacer.h"
@@ -31,7 +32,7 @@ namespace EquipmentUI
  }
  FString StatName(ERPGEquipmentSlot Slot)
  {
-  return Slot == ERPGEquipmentSlot::Weapon ? TEXT("근접 공격력") : Slot == ERPGEquipmentSlot::Armor ? TEXT("방어력") : TEXT("이동속도 (%)");
+  return Slot == ERPGEquipmentSlot::Weapon ? TEXT("무기 공격력") : Slot == ERPGEquipmentSlot::Armor ? TEXT("방어력") : TEXT("이동속도 (%)");
  }
 }
 TSharedRef<SWidget> URPGEquipmentWidget::RebuildWidget()
@@ -48,10 +49,20 @@ TSharedRef<SWidget> URPGEquipmentWidget::RebuildWidget()
  [SNew(SScaleBox).Stretch(EStretch::UserSpecified).UserSpecifiedScale(UI.FrameScale)
   .HAlign(HAlign_Fill).VAlign(VAlign_Fill).Visibility(EVisibility::HitTestInvisible)
   [SNew(SImage).Image(&UI.WindowFrame)]];
+ TSharedRef<SWidget> StorageButton = SNullWidget::NullWidget;
+ if (Kind==1)
+ {
+  StorageButton = SNew(SButton).ButtonStyle(&UI.Action).IsFocusable(false).ContentPadding(FMargin(16,5))
+   .IsEnabled_Lambda([this](){ const auto* PC=Cast<ARPGPlayerController>(GetOwningPlayer()); return PC && PC->CanUseTownMenu(); })
+   .ToolTip(SNew(SToolTip).Font(UI.TextFont(14)).Text(FText::FromString(TEXT("마을 안전 구역에서 전투 종료 5초 후 이용 가능"))))
+   .OnClicked_Lambda([this](){ if (auto* PC=Cast<ARPGPlayerController>(GetOwningPlayer())) PC->OpenStorageFromInventory(); return FReply::Handled(); })
+   [EquipmentUI::Text(TEXT("공용 창고"),15,UI.Gold())];
+ }
  Body->AddSlot().AutoHeight().Padding(0,0,0,14)
  [SNew(SHorizontalBox)
   +SHorizontalBox::Slot().AutoWidth().Padding(0,0,10,0)[SNew(SImage).Image(Kind==0 ? &UI.Armor : Kind==1 ? &UI.Bag : &UI.Blade)]
   +SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[EquipmentUI::Text(Title,19,UI.Gold())]
+  +SHorizontalBox::Slot().AutoWidth().Padding(0,0,10,0)[StorageButton]
   +SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(34).HeightOverride(34)[SNew(SButton).ButtonStyle(&UI.Dismiss).ToolTip(SNew(SToolTip).Font(UI.TextFont(14)).Text(FText::FromString(TEXT("닫기")))).OnClicked_Lambda([this](){ if(auto* PC=Cast<ARPGPlayerController>(GetOwningPlayer())) { if(Kind==0) PC->ToggleEquipment(); else if(Kind==1) PC->ToggleInventory(); else PC->CloseTopEquipmentMenu(); } return FReply::Handled(); })]]];
  Body->AddSlot().AutoHeight().Padding(0,0,0,12)[SAssignNew(Totals,STextBlock).Font(URPGUIStyle::Get().TextFont(14)).ColorAndOpacity(FLinearColor(.78f,.83f,.91f)).AutoWrapText(true)];
  if(Kind==2)
@@ -107,7 +118,7 @@ void URPGEquipmentWidget::NativeTick(const FGeometry& Geometry,float DeltaSecond
  for(auto& SlotBox:EquipmentSlots) if(SlotBox) SlotBox->ClearChildren();
  const auto& P=Progression->GetProfileView();
  const auto* Data=Progression->GetEquipmentData();
- Totals->SetText(FText::FromString(Kind==0 ? FString::Printf(TEXT("근접 공격력 %.0f   방어력 %.0f\n이동속도 +%.1f%%   ·   LEVEL %d"),Progression->GetStat(ERPGStat::Melee),Progression->GetEquipmentBonus(ERPGEquipmentSlot::Armor),Progression->GetEquipmentBonus(ERPGEquipmentSlot::Boots)*100,P.Level)
+ Totals->SetText(FText::FromString(Kind==0 ? FString::Printf(TEXT("%s 공격력 %.0f   방어력 %.0f\n이동속도 +%.1f%%   ·   LEVEL %d"),P.bArcher ? TEXT("원거리") : TEXT("근접"),Progression->AttackPower(),Progression->GetEquipmentBonus(ERPGEquipmentSlot::Armor),Progression->GetEquipmentBonus(ERPGEquipmentSlot::Boots)*100,P.Level)
   : FString::Printf(TEXT("광석 %d   강화석 %d   보스 핵 %d\n잿불 결정 %d   ·   별빛 결정 %d\n약초 %d   ·   물약 %d   ·   골드 %lld"),P.Materials[0],P.Materials[1],P.Materials[2],P.Embers,P.StarCrystals,P.Herbs,P.Potions,P.Gold)));
  if(Kind==2 && !bEnhanceTab)
  {
@@ -145,6 +156,16 @@ void URPGEquipmentWidget::NativeTick(const FGeometry& Geometry,float DeltaSecond
   TSharedRef<SVerticalBox> Row=SNew(SVerticalBox);
   Row->AddSlot().AutoHeight().Padding(0,0,0,5)[EquipmentUI::Text(Name,15,Ink)];
   Row->AddSlot().AutoHeight()[EquipmentUI::Text(Data->ItemStats(Item).Replace(TEXT("  ·  "),Kind==0 ? TEXT("\n") : TEXT("  ·  ")),14)];
+  if (Item.Special != ERPGSpecialOption::None)
+  {
+   const bool Fire = Item.Special == ERPGSpecialOption::EmberBurst;
+   const FString Effect = Fire ? TEXT("화염 폭발") : TEXT("별빛 환류");
+   Row->AddSlot().AutoHeight().Padding(0,3,0,0)[EquipmentUI::Text(Effect,14,Fire ? FLinearColor(1,.48f,.13f) : FLinearColor(.36f,.86f,1))];
+   Tooltip += TEXT("\n\n") + Effect;
+   Tooltip += Fire ? TEXT("  ·  잿불 광산\n강공격 첫 적중 시 반경 3m에 직업 공격력의 100% 추가 피해\n재사용 5초")
+                   : TEXT("  ·  별빛 성소\n완벽 회피 시 1~4번 스킬의 남은 재사용 시간 1.5초 감소\n재사용 4초");
+   Tooltip += TEXT("  ·  같은 효과는 중첩되지 않습니다.");
+  }
   if(Kind==2)
   {
    const int32 Chance=URPGEquipmentData::Chance(Item);
@@ -209,7 +230,7 @@ void URPGEquipmentWidget::CreatePreview()
  Mesh->RegisterComponent();
  PreviewActor->SetActorLocation(FVector(0,0,-100000));
  Mesh->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
- Mesh->PlayAnimation(LoadObject<UAnimSequence>(nullptr,TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Idle.Idle")),true);
+ Mesh->PlayAnimation(Player->GetIdleClip(),true);
  PreviewTarget=NewObject<UTextureRenderTarget2D>(this);
  PreviewTarget->ClearColor=FLinearColor(.035f,.046f,.065f,1);
  PreviewTarget->InitAutoFormat(384,640);
@@ -219,7 +240,7 @@ void URPGEquipmentWidget::CreatePreview()
  Capture->SetupAttachment(Mesh);
  Capture->SetRelativeLocation(FVector(0,330,100));
  Capture->SetRelativeRotation(FRotator(0,-90,0));
- Capture->FOVAngle=26;
+ Capture->FOVAngle=Player->IsArcher() ? 29.f : 26.f;
  Capture->CaptureSource=SCS_FinalColorLDR;
  TArray<FEngineShowFlagsSetting> Flags;
  for(const TCHAR* Name:{TEXT("Atmosphere"),TEXT("Fog"),TEXT("VolumetricFog"),TEXT("MotionBlur")})

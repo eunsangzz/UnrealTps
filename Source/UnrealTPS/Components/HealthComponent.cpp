@@ -2,6 +2,8 @@
 
 #include "HealthComponent.h"
 #include "RPGSkillComponent.h"
+#include "DuelComponents.h"
+#include "../Enemy/DuelBoss.h"
 #include "../Enemy/EnemyCharacter.h"
 #include "../Character/TPSCharacter.h"
 #include "../RPG/RPGProgressionComponent.h"
@@ -55,6 +57,12 @@ float UHealthComponent::TakeDamage(float DamageAmount, AController* InstigatedBy
 	 if (auto* Growth = Player->GetProgression()) { DamageAmount *= 100.f / (100.f + Growth->GetEquipmentBonus(ERPGEquipmentSlot::Armor)); Growth->MarkCombat(); }
 	 if (auto* PC = Cast<ARPGPlayerController>(Player->GetController())) { PC->CancelMining(); PC->CloseMenus(); }
 	 DamageAmount = Player->GetSkills()->AbsorbDamage(DamageAmount);
+	}
+	if (const auto* Boss=Cast<ADuelBoss>(GetOwner()))
+	{
+		const auto* Hero=Cast<ATPSCharacter>(InstigatedBy && InstigatedBy->GetPawn() ? InstigatedBy->GetPawn() : DamageCauser);
+		if (Hero && Boss->Stagger->IsBroken() && !Hero->IsApplyingFinisher())
+			DamageAmount*=Boss->Stagger->DamageScale;
 	}
 	const float PreviousHealth = CurrentHealth;
 	CurrentHealth = FMath::Clamp(CurrentHealth - DamageAmount, 0.0f, MaxHealth);
@@ -121,12 +129,13 @@ void UHealthComponent::Die(AController* InstigatedBy, AActor* DamageCauser)
 	OnDeath.Broadcast(this, InstigatedBy, DamageCauser);
 }
 
-void UHealthComponent::SetMaxHealth(float NewMaxHealth)
+void UHealthComponent::SetMaxHealth(float NewMaxHealth, bool bKeepFraction)
 {
  if (!FMath::IsFinite(NewMaxHealth)) return;
  NewMaxHealth = FMath::Max(1.f, NewMaxHealth);
  const float Previous = CurrentHealth;
- CurrentHealth = bIsDead ? 0.f : FMath::Clamp(CurrentHealth + NewMaxHealth - MaxHealth, 0.f, NewMaxHealth);
+ const float Adjusted = bKeepFraction ? NewMaxHealth * GetHealthPercent() : CurrentHealth + NewMaxHealth - MaxHealth;
+ CurrentHealth = bIsDead ? 0.f : FMath::Clamp(Adjusted, 0.f, NewMaxHealth);
  MaxHealth = NewMaxHealth;
  OnHealthChanged.Broadcast(this, CurrentHealth, MaxHealth, CurrentHealth - Previous, nullptr);
 }

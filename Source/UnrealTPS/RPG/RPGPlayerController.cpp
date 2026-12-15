@@ -1,8 +1,15 @@
 #include "RPGPlayerController.h"
+#include "RPGSaveSubsystem.h"
+#include "../UI/RPGMenu.h"
+#include "Engine/GameInstance.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "RPGInteractable.h"
 #include "RPGProgressionComponent.h"
 #include "../World/RPGTownNPC.h"
 #include "../UI/RPGTownWidget.h"
+#include "../UI/RPGAtlasWidget.h"
+#include "../World/RPGWorldGameMode.h"
 #include "../UI/RPGEquipmentWidget.h"
 #include "../World/RPGEquipmentActor.h"
 #include "EngineUtils.h"
@@ -18,6 +25,8 @@
 void ARPGPlayerController::SetupInputComponent()
 {
  Super::SetupInputComponent();
+ InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &ARPGPlayerController::OpenPauseMenu);
+ InputComponent->BindKey(EKeys::M, IE_Pressed, this, &ARPGPlayerController::ToggleAtlas);
  InputComponent->BindKey(EKeys::P, IE_Pressed, this, &ARPGPlayerController::ToggleEquipment);
  InputComponent->BindKey(EKeys::I, IE_Pressed, this, &ARPGPlayerController::ToggleInventory);
  InputComponent->BindKey(EKeys::C, IE_Pressed, this, &ARPGPlayerController::ToggleStats);
@@ -29,12 +38,57 @@ void ARPGPlayerController::SetupInputComponent()
  InputComponent->BindKey(EKeys::Q, IE_Pressed, this, &ARPGPlayerController::DrinkPotion);
  InputComponent->BindKey(EKeys::F, IE_Pressed, this, &ARPGPlayerController::Interact);
 }
+URPGMenuWidget* ARPGPlayerController::PauseMenu() const
+{
+	return Cast<URPGMenuWidget>(ActiveMenu);
+}
+
+void ARPGPlayerController::OpenPauseMenu()
+{
+	if (bTravelPending) return;
+	if (HasAnyRPGMenu()) { CloseMenus(); return; }
+	OpenMenu(URPGMenuWidget::StaticClass(), FVector2D::ZeroVector);
+}
+
+void ARPGPlayerController::OpenStorageFromInventory()
+{
+	if (!InventoryMenu || !CanUseTownMenu()) return;
+	OpenMenu(URPGMenuWidget::StaticClass(), FVector2D::ZeroVector);
+	if (auto* Menu = PauseMenu()) Menu->OpenStorage(true);
+}
+
+bool ARPGPlayerController::CanUseTownMenu() const
+{
+	const auto* Mode = GetWorld()->GetAuthGameMode<ARPGWorldGameMode>();
+	const auto* Hero = Cast<ATPSCharacter>(GetPawn());
+	return !bTravelPending && GetNetMode() == NM_Standalone && Mode && Mode->CurrentTown() != INDEX_NONE &&
+		Hero && !Hero->IsDead() && Hero->IsInSafeArea() && !Hero->DuelLocked() &&
+		Hero->GetCharacterMovement()->IsMovingOnGround() && Hero->GetProgression() && Hero->GetProgression()->CanChangeEquipment();
+}
+
+bool ARPGPlayerController::LeaveGame(bool bQuit)
+{
+	if (!PauseMenu() || bTravelPending || (!bQuit && !CanReturnToRoster())) return false;
+	auto* Hero = Cast<ATPSCharacter>(GetPawn());
+	auto* Store = GetGameInstance()->GetSubsystem<URPGSaveSubsystem>();
+	auto* Growth = Hero ? Hero->GetProgression() : nullptr;
+	if (!Store || !Growth) return false;
+	if (const auto* Mode = GetWorld()->GetAuthGameMode<ARPGWorldGameMode>(); Mode && Hero->IsInSafeArea())
+		Growth->DiscoverTown(Mode->CurrentTown());
+	if (!Store->SaveProfile(Growth->GetProfileView())) return false;
+	bTravelPending = true;
+	CloseMenus();
+	if (bQuit) UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
+	else UGameplayStatics::OpenLevel(this, ARPGMenuMode::MenuLevel(), true, TEXT("Roster=1"));
+	return true;
+}
+
 bool ARPGPlayerController::IsStatsOpen() const { return ActiveMenu && ActiveMenu->IsA<URPGStatWidget>(); }
 bool ARPGPlayerController::IsSkillsOpen() const { return ActiveMenu && ActiveMenu->IsA<URPGSkillWidget>(); }
 void ARPGPlayerController::DrinkPotion()
 {
  if (auto* Hero=Cast<ATPSCharacter>(GetPawn()))
-  if (auto* Growth=Hero->GetProgression()) Growth->UsePotion();
+  if (!Hero->DuelLocked()) if (auto* Growth=Hero->GetProgression()) Growth->UsePotion();
 }
 
 ARPGTownNPC* ARPGPlayerController::GetTownService() const
@@ -50,6 +104,33 @@ void ARPGPlayerController::OpenTownService(ARPGTownNPC* NPC)
  TownService = NPC;
  OpenMenu(URPGTownWidget::StaticClass(),FVector2D(920,NPC->Service==ERPGTownRole::Merchant ? 884 : 710));
  if (!ActiveMenu) TownService.Reset();
+}
+bool ARPGPlayerController::IsAtlasOpen() const { return ActiveMenu && ActiveMenu->IsA<URPGAtlasWidget>(); }
+bool ARPGPlayerController::CanTravelTo(int32 Town) const
+{
+	if (!HasAuthority() || GetNetMode()!=NM_Standalone || bTravelPending || !IsAtlasOpen()
+		|| ARPGWorldGameMode::TownLevel(Town).IsNone()) return false;
+	auto* Mode=GetWorld()->GetAuthGameMode<ARPGWorldGameMode>();
+	auto* Hero=Cast<ATPSCharacter>(GetPawn());
+	if (!Mode || Mode->CurrentTown()==INDEX_NONE || Mode->CurrentTown()==Town || !Hero ||
+		Hero->IsDead() || Hero->DuelLocked() || !Hero->IsInSafeArea()) return false;
+	auto* Growth=Hero->GetProgression();
+	return Growth && (Growth->GetProfileView().TownsVisited & (1<<Town)) && Growth->CanChangeEquipment();
+}
+
+bool ARPGPlayerController::TravelTo(int32 Town)
+{
+	if (!CanTravelTo(Town)) return false;
+	bTravelPending=true;
+	CloseMenus();
+	UGameplayStatics::OpenLevel(this,ARPGWorldGameMode::TownLevel(Town));
+	return true;
+}
+
+void ARPGPlayerController::ToggleAtlas()
+{
+ if (IsAtlasOpen()) { CloseMenus(); return; }
+ OpenMenu(URPGAtlasWidget::StaticClass(),FVector2D(1280,720));
 }
 void ARPGPlayerController::ToggleStats()
 {
@@ -67,7 +148,7 @@ void ARPGPlayerController::OpenMenu(TSubclassOf<UUserWidget> MenuClass, FVector2
  CancelMining();
  if (!IsLocalController() || UGameplayStatics::IsGamePaused(this) || GetNetMode() != NM_Standalone) return;
  ATPSCharacter* TPSCharacter = Cast<ATPSCharacter>(GetPawn());
- if (!TPSCharacter || TPSCharacter->IsDead()) return;
+ if (!TPSCharacter || TPSCharacter->IsDead() || TPSCharacter->DuelLocked()) return;
  ActiveMenu = CreateWidget<UUserWidget>(this, MenuClass);
  if (!ActiveMenu) return;
  TPSCharacter->PrepareForStatsMenu();
@@ -80,9 +161,13 @@ void ARPGPlayerController::OpenMenu(TSubclassOf<UUserWidget> MenuClass, FVector2
  const float Scale = UWidgetLayoutLibrary::GetViewportScale(this);
  Size.X = FMath::Min(Size.X, FMath::Max(300.f, Width / FMath::Max(Scale, 0.1f) - 40.f));
  Size.Y = FMath::Min(Size.Y, FMath::Max(300.f, Height / FMath::Max(Scale, 0.1f) - 40.f));
- ActiveMenu->SetDesiredSizeInViewport(Size);
- ActiveMenu->SetAnchorsInViewport(FAnchors(0.5f, 0.5f));
- ActiveMenu->SetAlignmentInViewport(FVector2D(0.5f, 0.5f));
+ // The atlas receives mouse coordinates in the full viewport, matching the HUD chart.
+ if (!IsAtlasOpen() && !PauseMenu())
+ {
+  ActiveMenu->SetDesiredSizeInViewport(Size);
+  ActiveMenu->SetAnchorsInViewport(FAnchors(0.5f, 0.5f));
+  ActiveMenu->SetAlignmentInViewport(FVector2D(0.5f, 0.5f));
+ }
  bShowMouseCursor = true;
  FInputModeUIOnly Mode;
  Mode.SetWidgetToFocus(ActiveMenu->TakeWidget());
@@ -119,7 +204,7 @@ void ARPGPlayerController::Interact()
 AActor* ARPGPlayerController::GetInteractionTarget() const
 {
  ATPSCharacter* TPSCharacter = Cast<ATPSCharacter>(GetPawn());
- if (HasAnyRPGMenu() || UGameplayStatics::IsGamePaused(this) || !TPSCharacter || TPSCharacter->IsDead() || TPSCharacter->GetSkills()->IsCasting()) return nullptr;
+ if (HasAnyRPGMenu() || UGameplayStatics::IsGamePaused(this) || !TPSCharacter || TPSCharacter->IsDead() || TPSCharacter->DuelLocked() || TPSCharacter->GetSkills()->IsCasting()) return nullptr;
  FVector Start;
  FRotator View;
  GetPlayerViewPoint(Start, View);
@@ -175,7 +260,7 @@ void ARPGPlayerController::ToggleLiveMenu(int32 Kind)
 {
  if(!IsLocalController() || GetNetMode()!=NM_Standalone) return;
  auto* EquipmentPawn=Cast<ATPSCharacter>(GetPawn());
- if(!EquipmentPawn || EquipmentPawn->IsDead()) return;
+ if(!EquipmentPawn || EquipmentPawn->IsDead() || EquipmentPawn->DuelLocked()) return;
  if(ActiveMenu || (BlacksmithMenu && Kind!=2)) CloseMenus();
  auto& Target=Kind==0 ? EquipmentMenu : Kind==1 ? InventoryMenu : BlacksmithMenu;
  if(Target)

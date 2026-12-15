@@ -17,13 +17,14 @@ private:
 	friend class FRPGSkillPIEVerify;
 	UPROPERTY() TObjectPtr<class URPGProgressionComponent> Progression;
 	UPROPERTY() TObjectPtr<class UTextBlock> Header;
+	UPROPERTY() TArray<TObjectPtr<class UImage>> Icons;
 	UPROPERTY() TArray<TObjectPtr<class UTextBlock>> Details;
 	UPROPERTY() TArray<TObjectPtr<class UTextBlock>> ButtonLabels;
 	UPROPERTY() TArray<TObjectPtr<class UButton>> Buttons;
 	UFUNCTION() void Refresh();
-	UFUNCTION() void UpgradeDash();
-	UFUNCTION() void UpgradeNova();
-	UFUNCTION() void UpgradeBarrier();
-	UFUNCTION() void UpgradeWinter();
+	UFUNCTION() void UpgradeSlot1();
+	UFUNCTION() void UpgradeSlot2();
+	UFUNCTION() void UpgradeSlot3();
+	UFUNCTION() void UpgradeSlot4();
 	UFUNCTION() void Close();
 };

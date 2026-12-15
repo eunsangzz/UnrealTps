@@ -20,7 +20,10 @@ public:
 	float GetNoticeRemaining() const;
 	void UpdateSkill(float DeltaTime);
 	void CancelSkill();
+	bool ReduceActiveCooldowns(double Seconds);
 	void ClearPersistentEffects();
+	void OnClassChanged();
+	void ArrowBlast(FVector Center, float Amount);
 	float AbsorbDamage(float Amount);
 	UFUNCTION(BlueprintPure) float GetShield() const { return Shield; }
 	float GetShieldRemaining() const { return ShieldRemaining; }
@@ -52,7 +55,19 @@ private:
 	FVector WinterCenter = FVector::ZeroVector;
 	void UpdateWinter(float Step);
 	void EndBarrier();
+	friend class FRPGSpecialTest;
 	TArray<double> CooldownEnds = {0, 0, 0, 0};
+	TArray<double> InactiveCooldowns = {0, 0, 0, 0};
+	UPROPERTY() TObjectPtr<UParticleSystem> RainEffect;
+	UPROPERTY() TObjectPtr<UParticleSystem> BlastEffect;
+	UPROPERTY() TObjectPtr<UParticleSystemComponent> RainVisual;
+	FVector RainCenter = FVector::ZeroVector;
+	int32 RainLeft = 0;
+	float RainDamage = 0;
+	float RainDelay = 0;
+	void UpdateRain(float Step);
+	void EndRain();
+	void ReleaseArcherSkill(class ATPSCharacter* Player);
 	ERPGSkill ActiveSkill = ERPGSkill::IceDash;
 	FVector DashDirection = FVector::ForwardVector;
 	float Elapsed = 0;

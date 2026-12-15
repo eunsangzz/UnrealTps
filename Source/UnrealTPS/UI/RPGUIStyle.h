@@ -47,8 +47,10 @@ public:
 	UPROPERTY() FSlateBrush Nova;
 	UPROPERTY() FSlateBrush Barrier;
 	UPROPERTY() FSlateBrush Winter;
-	const FSlateBrush& SkillIcon(int32 Index) const
+	UPROPERTY() TArray<FSlateBrush> ArcherIcons;
+	const FSlateBrush& SkillIcon(int32 Index, bool Archer=false) const
 	{
+		if (Archer && ArcherIcons.IsValidIndex(Index)) return ArcherIcons[Index];
 		switch (Index)
 		{
 		case 0: return Dash;

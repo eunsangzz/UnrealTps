@@ -23,14 +23,52 @@ class UWeaponComponent;
 class USpringArmComponent;
 class UWeaponData;
 
+USTRUCT()
+struct FSparrowLoadout
+{
+	GENERATED_BODY()
+	UPROPERTY() TObjectPtr<USkeletalMesh> Mesh;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInterface>> Outfit;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> Idle;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> Jog;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> Back;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> Left;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> Right;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> Dodge;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> Death;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> Draw;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> Release;
+	UPROPERTY() TObjectPtr<UAnimSequenceBase> Volley;
+	UPROPERTY() TObjectPtr<class UParticleSystem> Spark;
+	UPROPERTY() TObjectPtr<class UParticleSystem> Burst;
+	UPROPERTY() TArray<TObjectPtr<UAnimSequenceBase>> Shots;
+	void ApplyOutfit(USkeletalMeshComponent* Body) const;
+};
+
 UCLASS()
 class UNREALTPS_API ATPSCharacter : public ACharacter
 {
 	GENERATED_BODY()
 	friend class FGuardianCombatProbe;
+	friend class UParryComponent;
+	friend class UCombatFinisherComponent;
+	friend class FGuardianDuelTest;
+	friend class FGuardianDuelView;
+	friend class FDungeonJourneyStep;
+	friend class FSecretCaveStep;
+	void StartParry();
+	void DuelHit(class ADuelBoss* Boss, float Power, bool bFinisher);
+	UPROPERTY() TObjectPtr<UInputAction> ParryAction;
 
 public:
 	ATPSCharacter();
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Duel") TObjectPtr<class UParryComponent> Parry;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Duel") TObjectPtr<class UCombatFinisherComponent> Finisher;
+	bool DuelLocked() const;
+	bool IsArcher() const { return bArcher; }
+	UAnimSequenceBase* GetIdleClip() const { return IdleAnimation.Get(); }
+	const FSparrowLoadout& ArcherClips() const { return Sparrow; }
+	bool IsApplyingFinisher() const { return bApplyingFinisher; }
 	struct FHitNumber
 	{
 		FVector Position;
@@ -62,6 +100,7 @@ public:
 	int32 GetComboStep() const { return bMeleeAttacking && !bHeavyAttack ? ComboIndex + 1 : 0; }
 	UFUNCTION(BlueprintPure, Category = "Melee")
 	float GetChargePercent() const { return bChargingHeavy ? FMath::Clamp(ChargeElapsed / HeavyChargeTime, 0.0f, 1.0f) : 0.0f; }
+	bool IsRolling() const { return bIsDodging; }
 	UFUNCTION(BlueprintPure, Category = "Melee")
 	bool IsChargingHeavy() const { return bChargingHeavy; }
 	UFUNCTION(BlueprintPure, Category = "Melee")
@@ -272,6 +311,13 @@ protected:
 	float DamageFlashDuration = 0.2f;
 
 private:
+	friend class FArcherStep;
+	friend class ASparrowArrow;
+	UPROPERTY() FSparrowLoadout Sparrow;
+	bool bArcher = false;
+	void LoadSparrow();
+	void ApplyClass(bool bUseArcher);
+	void ShootArrow();
 	UPROPERTY() TArray<TObjectPtr<UAnimSequenceBase>> DirectionalDodges;
 	float AttackFacingYaw = 0.f;
 	void StartHeavyCharge();
@@ -279,6 +325,12 @@ private:
 	void BeginMeleeAttack(bool bHeavy, int32 Step = 0);
 	void UpdateMelee(float DeltaTime);
 	void TraceMeleeHit();
+	void TryEmberBurst(const FVector& Center, AEnemyCharacter* Primary, float Attack);
+	UPROPERTY() TObjectPtr<class UParticleSystem> EmberEffect;
+	double EmberReady = 0;
+	double RefluxReady = 0;
+	bool bCheckedEmber = false;
+	friend class FRPGSpecialTest;
 	void CancelMelee();
 	void UpdateMeleeMovement();
 
@@ -348,6 +400,7 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category="Feedback", meta=(ClampMin="0", ClampMax="2"))
 	float ImpactCameraScale = 1.f;
 	TArray<FHitNumber> HitNumbers;
+	bool bApplyingFinisher = false;
 	bool bMeleeContact = false;
 	bool bImpactPlayed = false;
 	float HitStop = 0.f;

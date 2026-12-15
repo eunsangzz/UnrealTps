@@ -77,7 +77,7 @@ bool FTownStep::Update()
 	{
 	case 0:
 	{
-		FRPGProfile Setup;
+		auto Setup = Growth->GetProfile();
 		Setup.Herbs=4;
 		Setup.Gold=150;
 		for (int32 I=0; I<5; ++I)
@@ -129,7 +129,7 @@ bool FTownStep::Update()
 	case 9: Test->TestTrue(TEXT("F ranger"),PC->GetTownService()==Ranger); Shot(TEXT("TownRanger")); break;
 	case 10:
 	{
-		Click(2);
+		Click(7); // Dismiss, story, four dungeon orders, weapon, armor.
 		Test->TestTrue(TEXT("Chosen armor"),P.HuntKills==0 && P.HuntSlot==ERPGEquipmentSlot::Armor);
 		Test->TestFalse(TEXT("Cannot claim early"), Growth->ManageHunt(Ranger,P.HuntSlot));
 		PC->CloseMenus();
@@ -149,7 +149,7 @@ bool FTownStep::Update()
 	}
 	case 11:
 	{
-		Click(1);
+		Click(6);
 		if (P.Equipment.IsEmpty()) { Test->AddError(TEXT("Missing bounty")); break; }
 		const auto& Reward=P.Equipment.Last();
 		Test->TestTrue(TEXT("Rare armor reward"), P.HuntKills==-1 && Reward.Slot==ERPGEquipmentSlot::Armor && Reward.Grade==ERPGGrade::Rare);

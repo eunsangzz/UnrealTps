@@ -11,6 +11,9 @@ enum class ERPGMaterial : uint8 { Ore, Stone, Core };
 UENUM(BlueprintType)
 enum class ERPGGrade : uint8 { Common, Fine, Rare, Epic, Legendary };
 
+UENUM(BlueprintType)
+enum class ERPGSpecialOption : uint8 { None, EmberBurst, StarReflux };
+
 USTRUCT(BlueprintType)
 struct FRPGEquipmentInstance
 {
@@ -22,6 +25,7 @@ struct FRPGEquipmentInstance
  // Graded items have one secondary stat, selected once when awarded.
  UPROPERTY(SaveGame, BlueprintReadOnly) ERPGEquipmentSlot Secondary = ERPGEquipmentSlot::Weapon;
  UPROPERTY(SaveGame, BlueprintReadOnly) bool bGuardian = false;
+ UPROPERTY(SaveGame, BlueprintReadOnly) ERPGSpecialOption Special = ERPGSpecialOption::None;
  UPROPERTY(SaveGame, BlueprintReadOnly) int32 Failures = 0;
  UPROPERTY(SaveGame, BlueprintReadOnly) bool bEquipped = false;
 };

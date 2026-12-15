@@ -1,11 +1,16 @@
 #include "TPSHUD.h"
+#include "RPGAtlasWidget.h"
+#include "../RPG/RPGPlayerController.h"
+#include "../World/RPGTreasure.h"
+#include "../World/RPGSecretPassage.h"
 #include "RPGUIStyle.h"
 #include "../Character/TPSCharacter.h"
 #include "../Components/HealthComponent.h"
 #include "../Enemy/EnemyCharacter.h"
-#include "../Enemy/RuinsGuardian.h"
+#include "../Enemy/DuelBoss.h"
 #include "../RPG/RPGProgressionComponent.h"
 #include "../World/RPGBossPortal.h"
+#include "../World/RPGBossGameMode.h"
 #include "../World/RPGDungeon.h"
 #include "../World/RPGEquipmentActor.h"
 #include "../World/RPGQuestActor.h"
@@ -33,8 +38,42 @@ namespace RPGMap
 	{
 		const int32 D2 = X*X + Y*Y;
 		const FColor Edge(22,33,43), Stone(115,111,97), Path(206,175,116);
+		if (Dungeon==5 || Dungeon==6)
+		{
+			const int32 V= Dungeon==5 ? Y : -Y;
+			if (X< -900 || X>4200 || FMath::Abs(V)>1470 || (X<500 && FMath::Abs(V)>400)) return Edge;
+			if ((FMath::Abs(X-1250)<210 && V<550) || (FMath::Abs(X-2400)<230 && V> -550)
+				|| (FMath::Abs(X-3370)<155 && V< -110)) return Edge;
+			const int32 Shade=FMath::RoundToInt(34*FMath::PerlinNoise2D(FVector2D(X,V)/325.));
+			return Dungeon==5 ? FColor(141+Shade,69+Shade,38) : FColor(34,87+Shade,121+Shade);
+		}
+		if (Dungeon<0)
+		{
+			if (X<-1900 || X>10400 || FMath::Abs(Y)>3500) return Edge;
+			const bool Blue=Dungeon==-2;
+			const float Noise=FMath::PerlinNoise2D(FVector2D(X,Y)/710.);
+			const int32 N=FMath::RoundToInt(48*Noise);
+			const float Rim=FMath::Min3(3500-FMath::Abs(Y),X+1900,10400-X)+Noise*680;
+			if (Rim<105) return Edge;
+			if (Rim<425) return Blue ? FColor(24,48+N/2,57) : FColor(70+N/2,41,38);
+			if (D2<820*820) return D2>715*715 ? Path : Stone;
+			if (FMath::Abs(Y-Road)<160 || (FMath::Abs(X-4700)<145 && (Blue ? Y>Road : Y<Road) && FMath::Abs(Y)<2700)) return Path;
+			if (FMath::Abs(X)<1410 && FMath::Abs(Y)>795 && FMath::Abs(Y)<1370)
+				return FMath::Abs(X)<100 || FMath::Abs(Y)<880 ? Stone : FColor(166,97,67);
+			if (FMath::Abs(Y-Road)>675 && FMath::Abs(X-4700)>420)
+			{
+				const int32 Band=FMath::RoundToInt((FMath::Abs(Y)+Noise*640)/150);
+				if (Band%5==0) return Blue ? FColor(34,87+N/2,70) : FColor(107+N/2,59,42);
+			}
+			return Blue ? FColor(38,95+N,82+N) : FColor(134+N,69+N,43);
+		}
 		if (Dungeon)
 		{
+			if (Dungeon>2)
+			{
+				if (X>6000) return Edge;
+				Dungeon-=2;
+			}
 			const int32 DY=Dungeon==2 ? 600 : -600;
 			if (X<-1000 || X>9200) return Edge;
 			const int32 Room=FMath::Clamp(X/3200,0,2);
@@ -94,6 +133,15 @@ namespace RPGMap
 		return Tex;
 	}
 
+	int32 ChartId(UWorld* World)
+	{
+		if (const auto* D=World->GetAuthGameMode<ARPGDungeonMode>())
+			return (D->IsSanctum() ? 2 : 1) + (D->IsSmall() ? 2 : 0);
+		if (const auto* Cave=FSecretCave::Inside(World)) return 4+Cave->Region;
+		const FString Map=World->GetMapName();
+		return Map.EndsWith(TEXT("RPG_EmberCanyon")) ? -1 : Map.EndsWith(TEXT("RPG_StarGrove")) ? -2 : 0;
+	}
+
 	void Triangle(TArray<FCanvasUVTri>& Batch, FVector2D A, FVector2D B, FVector2D C, FLinearColor Color)
 	{
 		FCanvasUVTri& T = Batch.AddDefaulted_GetRef();
@@ -106,7 +154,7 @@ void ATPSHUD::DrawMinimap(const ATPSCharacter* Player, float Scale, bool bArena)
 {
 	using namespace RPGMap;
 	const auto* Dungeon=GetWorld()->GetAuthGameMode<ARPGDungeonMode>();
-	if (!MapTerrain) MapTerrain = MakeChart(bArena,Dungeon ? (Dungeon->IsSanctum() ? 2 : 1) : 0);
+	if (!MapTerrain) MapTerrain = MakeChart(bArena,ChartId(GetWorld()));
 	if (!MapTerrain || !MapTerrain->GetResource()) return;
 	const FVector2D Origin(Player->GetActorLocation());
 	const FVector2D Center(Canvas->ClipX-101*Scale,106*Scale);
@@ -147,7 +195,8 @@ void ATPSHUD::DrawMinimap(const ATPSCharacter* Player, float Scale, bool bArena)
 	const bool bCollect = Growth && Quest==1 && Growth->GetProfileView().Herbs<3;
 	const AActor* Goal = nullptr;
 	const AActor* Smith = nullptr;
-	const bool bTurnIn = Growth && Growth->GetProfileView().HuntKills==URPGEquipmentData::ContractGoal;
+	const bool bTurnIn = Growth && (Growth->GetProfileView().HuntKills==URPGEquipmentData::ContractGoal ||
+		Growth->GetProfileView().OrdersReady || (Growth->GetProfileView().TrailReady() && !Growth->GetProfileView().bTrailRewarded));
 	const auto& UI=URPGUIStyle::Get();
 	TArray<ARPGTownNPC*,TInlineAllocator<4>> Villagers;
 	for (TActorIterator<ARPGTownNPC> It(GetWorld()); It; ++It)
@@ -184,7 +233,7 @@ void ATPSHUD::DrawMinimap(const ATPSCharacter* Player, float Scale, bool bArena)
 	}
 	for (TActorIterator<ADungeonPortal> It(GetWorld()); It; ++It)
 	{
-		const bool Mine=It->Route==EDungeonRoute::Mine;
+		const bool Mine=It->IsEmberRoute();
 		const FLinearColor Ink=Mine ? FLinearColor(1,.38f,.055f) : Cyan;
 		Pin(*It,7,Ink,4);
 		if (Offset(*It).Size()>2050 || (Dungeon && !Dungeon->IsComplete() && It->Route==EDungeonRoute::Finish)) continue;
@@ -196,7 +245,7 @@ void ATPSHUD::DrawMinimap(const ATPSCharacter* Player, float Scale, bool bArena)
 	}
 	for (TActorIterator<AEnemyCharacter> It(GetWorld()); It; ++It)
 		if (!It->HealthComponent->IsDead())
-			Pin(*It,It->IsA<ARuinsGuardian>() ? 8.f : 4.f,FLinearColor(1.f,.075f,.065f),4);
+			Pin(*It,It->IsA<ADuelBoss>() ? 8.f : 4.f,FLinearColor(1.f,.075f,.065f),4);
 
 	const FVector2D Facing = FVector2D(1,0).GetRotated(Player->GetActorRotation().Yaw);
 	const FVector2D Side(-Facing.Y,Facing.X);
@@ -248,7 +297,7 @@ void ATPSHUD::DrawMinimap(const ATPSCharacter* Player, float Scale, bool bArena)
 	for (auto* It : Villagers)
 	{
 		const FVector2D D=Offset(It);
-		const FSlateBrush& Icon = It->Service==ERPGTownRole::Merchant ? UI.Coin : It->Service==ERPGTownRole::Alchemist ? UI.Heart : UI.Map;
+		const FSlateBrush& Icon = It->Service==ERPGTownRole::Merchant ? UI.Coin : (It->Service==ERPGTownRole::Alchemist || It->Service==ERPGTownRole::Apothecary) ? UI.Heart : UI.Map;
 		if (It!=Goal) ShopPin(D, Icon);
 		FVector2D Screen;
 		if (D.Size()>1400 || !GetOwningPlayerController()->ProjectWorldLocationToScreen(It->GetActorLocation()+FVector(0,0,138),Screen)) continue;
@@ -266,4 +315,142 @@ void ATPSHUD::DrawMinimap(const ATPSCharacter* Player, float Scale, bool bArena)
 	}
 	if (Goal)
 		DrawCaption(bTurnIn ? TEXT("?") : Quest==0 ? TEXT("!") : Quest==2 ? TEXT("◆") : TEXT("?"),Target,13*Scale,Scale,Dark);
+}
+
+void ATPSHUD::DrawAtlas(const ATPSCharacter* Player)
+{
+	using namespace RPGMap;
+	auto* Growth=Player->GetProgression();
+	if (!Growth) return;
+	const auto& P=Growth->GetProfileView();
+	const auto* D=GetWorld()->GetAuthGameMode<ARPGDungeonMode>();
+	const bool Arena=GetWorld()->GetAuthGameMode<ARPGBossGameMode>()!=nullptr;
+	const int32 Id=ChartId(GetWorld());
+	const bool Blue=Id==-2 || Id==2 || Id==4;
+	const bool Field=Id<0;
+	if (!MapTerrain) MapTerrain=MakeChart(Arena,Id);
+	const float S=FMath::Min(Canvas->ClipX/1280.f,Canvas->ClipY/720.f);
+	const FVector2D Base((Canvas->ClipX-1280*S)*.5,(Canvas->ClipY-720*S)*.5);
+	auto At=[&](double X,double Y){return Base+FVector2D(X,Y)*S;};
+	const FLinearColor Gold=URPGUIStyle::Gold(), Ice(.35f,.83f,1), Fire(1,.51f,.22f), Mint(.38f,1,.73f), Grey(.64f,.73f,.8f);
+	const FLinearColor Ink(.014f,.023f,.039f,.98f);
+	auto Label=[&](FString Name,int X,int Y,int W,float Size,FLinearColor Color)
+	{
+		DrawCaption(Name,At(X,Y),W*S,Size*S,Color);
+	};
+	DrawPanel(FVector2D::ZeroVector,FVector2D(Canvas->ClipX,Canvas->ClipY),FLinearColor(.002f,.006f,.013f,.8f));
+	DrawStone(At(44,24),FVector2D(1192,672)*S,S);
+	DrawPanel(At(68,47),FVector2D(1144,626)*S,Ink);
+	DrawArt(URPGUIStyle::Get().Map,At(89,57),FVector2D(43,43)*S);
+	const auto* Cave=FSecretCave::Inside(GetWorld());
+	const FString Area=Cave ? Cave->Name : D ? D->DungeonName() : Arena ? TEXT("수호자의 폐허") : Blue ? TEXT("별내림 숲") : Field ? TEXT("불씨 협곡") : TEXT("바람숲 일대");
+	Label(TEXT("월드맵    /    ")+Area,293,78,324,1.48f,Gold);
+	Label(TEXT("북쪽 ↑     ·     M / Esc  닫기"),1060,78,255,1,Grey);
+	const FIntPoint Chests=ARPGTreasure::Progress(GetWorld(),P);
+	DrawPanel(At(479,59),FVector2D(338,40)*S,FLinearColor(.075f,.062f,.039f));
+	Label(FString::Printf(TEXT("이 맵의 숨겨진 보물상자   %d / %d  개봉"),Chests.X,Chests.Y),
+		648,79,314,1.09f,Chests.X==Chests.Y ? Mint : Gold);
+	auto* PC=Cast<ARPGPlayerController>(GetOwningPlayerController());
+	const auto* Mode=GetWorld()->GetAuthGameMode<ARPGWorldGameMode>();
+	const int32 Current=Mode ? Mode->CurrentTown() : INDEX_NONE;
+	float MouseX=0, MouseY=0;
+	const int32 Hovered=PC && PC->GetMousePosition(MouseX,MouseY) ?
+		URPGAtlasWidget::TownAt({MouseX,MouseY},{Canvas->ClipX,Canvas->ClipY}) : INDEX_NONE;
+	for (int32 I=0;I<3;++I)
+	{
+		using Card=URPGAtlasWidget;
+		const int32 X=Card::CardLeft+I*Card::CardStride;
+		const bool Visited=(P.TownsVisited & (1<<I))!=0;
+		const bool Available=PC && PC->CanTravelTo(I);
+		const auto Color=!Visited ? Grey : I==1 ? Fire : I==2 ? Ice : Gold;
+		const float Shade=Available && I==Hovered ? .32f : Available ? .16f : .055f;
+		DrawPanel(At(X,Card::CardTop),FVector2D(Card::CardWidth,Card::CardHeight)*S,
+			FLinearColor(Color.R*Shade+.014f,Color.G*Shade+.02f,Color.B*Shade+.031f));
+		DrawPanel(At(X,Card::CardTop),FVector2D(Card::CardWidth,3)*S,Color);
+		const FString Name=I==1 ? TEXT("불씨 협곡   /   화롯골") : I==2 ? TEXT("별내림 숲   /   달샘 마을") : TEXT("바람숲 마을");
+		const FString Status=I==Current ? TEXT("현재 지역") : !Visited ? TEXT("미발견") :
+			Available ? FString::Printf(TEXT("[%d] 이동"),I+1) : TEXT("방문함");
+		Label(Name+TEXT("    ·    ")+Status,X+179,134,335,1.12f,Color);
+		Label(I==1 ? TEXT("북쪽 갈림길 → 갱도    동쪽 → 광산") : I==2 ? TEXT("남쪽 갈림길 → 묘실    동쪽 → 성소") :
+			TEXT("동쪽 광장   /   주황문 → 협곡   푸른문 → 숲"),X+179,160,330,.91f,Grey);
+	}
+	// Fixed world bounds, north up. The player and interactables use the same projection.
+	const FVector2D Min=Cave ? FVector2D(-1500,-1800) : Arena ? FVector2D(-4050,-2380) : D ? FVector2D(-1510,-3160) : Field ? FVector2D(-2200,-3800) : FVector2D(-3900,-6450);
+	const FVector2D Span=Cave ? FVector2D(6300,3600) : Arena ? FVector2D(8100,4760) : D ? FVector2D(11100,6320) : Field ? FVector2D(13300,7600) : FVector2D(22500,12900);
+	const FVector2D Size=FVector2D(721,411)*S;
+	const FVector2D Corner=At(90,199);
+	if (MapTerrain && MapTerrain->GetResource())
+		Canvas->K2_DrawTexture(MapTerrain,Corner,Size,UV(Min),UV(Min+Span)-UV(Min),FLinearColor::White,BLEND_Opaque);
+	auto Point=[&](const AActor* A){return Corner+(FVector2D(A->GetActorLocation())-Min)/Span*Size;};
+	auto Dot=[&](const AActor* A,FLinearColor Color,int R)
+	{
+		DrawPanel(Point(A)-FVector2D(R+2)*S,FVector2D(2*R+4)*S,Ink);
+		DrawPanel(Point(A)-FVector2D(R)*S,FVector2D(2*R)*S,Color);
+	};
+	auto Pin=[&](const AActor* A,const FString& Text,FLinearColor Color,int DY)
+	{
+		Dot(A,Color,5);
+		auto Pos=Point(A)+FVector2D(0,DY)*S;
+		Pos.X=FMath::Clamp(Pos.X,Corner.X+76*S,Corner.X+Size.X-76*S);
+		Pos.Y=FMath::Clamp(Pos.Y,Corner.Y+15*S,Corner.Y+Size.Y-15*S);
+		DrawPanel(Pos-FVector2D(72,13)*S,FVector2D(144,26)*S,Ink);
+		DrawCaption(Text,Pos,132*S,.91f*S,Color);
+	};
+	for (TActorIterator<AEnemyCharacter> It(GetWorld());It;++It)
+		if (!It->HealthComponent->IsDead()) Dot(*It,FLinearColor(1,.1f,.06f),3);
+	for (TActorIterator<ADungeonPortal> It(GetWorld());It;++It)
+	{
+		const auto R=It->Route;
+		const bool Back=R==EDungeonRoute::Return || R==EDungeonRoute::Home || R==EDungeonRoute::Finish;
+		Pin(*It,It->Label(),Back ? Gold : It->IsEmberRoute() ? Fire : Ice,
+			R==EDungeonRoute::Canyon ? -48 : R==EDungeonRoute::Grove ? 48 : R==EDungeonRoute::Home ? 33 : R==EDungeonRoute::Vault ? 28 : -28);
+	}
+	for (TActorIterator<ARPGBossPortal> It(GetWorld());It;++It) Pin(*It,Arena ? TEXT("바람숲 귀환") : TEXT("폐허의 수호자"),Gold,-26);
+	for (TActorIterator<ARPGTownNPC> It(GetWorld());It;++It)
+	{
+		if (It->Service==ERPGTownRole::Apothecary) Pin(*It,It->Title(),Mint,-25);
+		else if (It->Service==ERPGTownRole::Ranger) Pin(*It,TEXT("카일  ·  의뢰"),Gold,91);
+		else Dot(*It,Mint,3);
+	}
+	if (!Id && !Arena)
+	{
+		Label(TEXT("햇살 초원"),384,347,145,1.1f,FLinearColor::White);
+		Label(TEXT("고대 숲 폐허"),638,347,150,1.1f,FLinearColor::White);
+	}
+	Dot(Player,FLinearColor::White,6);
+	DrawPanel(Point(Player)-FVector2D(3)*S,FVector2D(6)*S,Ice);
+	if (Field)
+	{
+		Label(Blue ? TEXT("달샘 마을") : TEXT("화롯골"),210,310,145,1.12f,Gold);
+		Label(Blue ? TEXT("별내림 숲   Lv.8~10") : TEXT("불씨 협곡   Lv.5~7"),601,Blue ? 310 : 510,202,1.18f,FLinearColor::White);
+	}
+	Label(TEXT("흰색  내 위치    /    빨강  적    /    초록  상인    /    관문 근처에서 F로 이동"),450,639,707,.95f,Grey);
+	const TCHAR* Hint=Current==INDEX_NONE || !Player->IsInSafeArea() ? TEXT("빠른 이동은 마을 안전 구역에서만 가능") :
+		!Growth->CanChangeEquipment() ? TEXT("전투 종료 5초 후 빠른 이동 가능") :
+		P.TownsVisited==1 ? TEXT("다른 마을을 방문하면 빠른 이동 개방") : TEXT("빠른 이동  ·  위 마을 클릭 또는 1~3");
+	Label(Hint,1010,639,346,.97f,Gold);
+	DrawPanel(At(830,199),FVector2D(360,411)*S,FLinearColor(.029f,.041f,.058f));
+	Label(TEXT("두 마을의 불빛"),1010,226,312,1.32f,Gold);
+	Label(Growth->TrailObjective(),1010,257,324,1,FLinearColor::White);
+	for (int32 I=0;I<2;++I)
+	{
+		const int32 Y=302+I*128;
+		Label(FString::Printf(TEXT("%s    ·    필드 %d / 3"),I ? TEXT("별내림 숲") : TEXT("불씨 협곡"),I ? P.GroveKills : P.CanyonKills),1010,Y,316,1.1f,I ? Ice : Fire);
+		for (int32 J=0;J<2;++J)
+		{
+			const int32 K=2*I+J, Bit=1<<K;
+			const FString Name=Growth->TripName(ERPGExpedition(K));
+			Label(Name+(P.TrailClears&Bit ? TEXT("  ·  완료") : TEXT("")),934,Y+36+34*J,177,.95f,P.TrailClears&Bit ? Mint : Grey);
+			Label(P.OrdersReady&Bit ? TEXT("보상 수령 가능") : P.Orders&Bit ? TEXT("토벌 중") : TEXT("의뢰 미수락"),1101,Y+36+34*J,137,.88f,P.OrdersReady&Bit ? Gold : Grey);
+		}
+	}
+	DrawPanel(At(848,531),FVector2D(324,1)*S,FLinearColor(.18f,.2f,.21f));
+	int32 Unlocked=0;
+	for (const auto& Secret : FSecretCave::All())
+	{
+		const bool Earned=P.OpenedTreasures.Contains(Secret.Chest);
+		Unlocked+=Earned ? 1 : 0;
+		Label(Earned ? Secret.Achievement : TEXT("미발견"),Secret.Region==1 ? 925 : 1095,589,157,.88f,Earned ? Mint : Grey);
+	}
+	Label(FString::Printf(TEXT("비밀동굴 업적    %d / %d"),Unlocked,FSecretCave::All().Num()),1010,557,316,1,Gold);
 }

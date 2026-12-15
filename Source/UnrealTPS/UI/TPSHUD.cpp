@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "TPSHUD.h"
+#include "../Components/DuelComponents.h"
 #include "RPGUIStyle.h"
 #include "Engine/Texture2D.h"
 #include "../World/RPGBossGameMode.h"
@@ -9,6 +10,7 @@
 #include "../Enemy/RuinsGuardian.h"
 #include "../World/RPGWorldGameMode.h"
 #include "../World/RPGRegion.h"
+#include "../World/RPGSecretPassage.h"
 #include "../Enemy/EnemyCharacter.h"
 #include "EngineUtils.h"
 #include "../Components/RPGSkillComponent.h"
@@ -55,7 +57,8 @@ void ATPSHUD::DrawHUD()
 	}
 
 	const auto* PC = Cast<ARPGPlayerController>(GetOwningPlayerController());
-	if (PC && PC->HasAnyRPGMenu()) return;
+	if (PC && PC->IsAtlasOpen()) { DrawAtlas(TPSCharacter); return; }
+	if ((PC && PC->HasAnyRPGMenu()) || TPSCharacter->Parry->GetAction()==EDuelAction::Finisher) return;
 	for (const auto& Hit : TPSCharacter->GetHitNumbers())
 	{
 		const float Age = (GetWorld()->GetTimeSeconds() - Hit.Time) / .8f;
@@ -198,8 +201,34 @@ void ATPSHUD::DrawWeaponStatus(const ATPSCharacter* Character, float Scale)
 	const URPGUIStyle& UI = URPGUIStyle::Get();
 	const FVector2D P(Canvas->ClipX-310*Scale,Canvas->ClipY-118*Scale);
 	DrawStone(P,FVector2D(290,98)*Scale,Scale);
-	DrawArt(UI.Blade,P+FVector2D(13,13)*Scale,FVector2D(39,50)*Scale);
-	const FString Status = Character->IsChargingHeavy() ? TEXT("강공격 충전 중")
+	const bool Archer = Character->IsArcher();
+	const bool Town = Character->IsInSafeArea();
+	if (Archer)
+	{
+		auto Line = [&](float X, float Y, float U, float V)
+		{
+			DrawLine(P.X+X*Scale,P.Y+Y*Scale,P.X+U*Scale,P.Y+V*Scale,UI.Gold(),2*Scale);
+		};
+		Line(20,17,36,24); Line(36,24,42,38); Line(42,38,36,52); Line(36,52,20,59);
+		Line(20,17,20,59); Line(13,38,50,38); Line(45,33,50,38); Line(45,43,50,38);
+		if (!Town && !Character->IsDead() && !Character->DuelLocked())
+		{
+			const float X=Canvas->ClipX*.5f, Y=Canvas->ClipY*.5f;
+			const float Gap=(8.f-4.f*Character->GetChargePercent())*Scale;
+			const FLinearColor Color=Character->IsChargingHeavy() ? UI.Gold() : FLinearColor::White;
+			for (auto D : {FVector2D(1,0),FVector2D(-1,0),FVector2D(0,1),FVector2D(0,-1)})
+			{
+				const FVector2D Start=FVector2D(X,Y)+D*Gap, End=Start+D*6*Scale;
+				DrawLine(Start.X,Start.Y,End.X,End.Y,FLinearColor(0,0,0,.65f),4*Scale);
+				DrawLine(Start.X,Start.Y,End.X,End.Y,Color,2*Scale);
+			}
+			DrawRect(Color,X-Scale,Y-Scale,2*Scale,2*Scale);
+		}
+	}
+	else DrawArt(UI.Blade,P+FVector2D(13,13)*Scale,FVector2D(39,50)*Scale);
+	const FString Status = Town ? (Archer ? TEXT("궁수  ·  스패로우") : TEXT("검사  ·  오로라"))
+		: Archer ? (Character->IsChargingHeavy() ? TEXT("강사격 충전 중") : Character->IsHeavyAttacking() ? TEXT("강사격") : TEXT("좌클릭  연속 사격"))
+		: Character->IsChargingHeavy() ? TEXT("강공격 충전 중")
 		: Character->IsHeavyAttacking() ? TEXT("강공격")
 		: Character->GetComboStep()>0 ? FString::Printf(TEXT("연속 공격  %d / 3"),Character->GetComboStep())
 		: TEXT("좌클릭  연속 공격");
@@ -207,7 +236,8 @@ void ATPSHUD::DrawWeaponStatus(const ATPSCharacter* Character, float Scale)
 	if (Character->IsChargingHeavy())
 		DrawMeter(UI.StaminaFill,P+FVector2D(50,37)*Scale,FVector2D(232,27)*Scale,Character->GetChargePercent());
 	else
-		DrawCaption(TEXT("우클릭 길게  강공격"),P+FVector2D(167,50)*Scale,207*Scale,.94f*Scale);
+		DrawCaption(Town ? TEXT("[Esc]  캐릭터 선택")
+			: Archer ? TEXT("우클릭 길게  강사격") : TEXT("우클릭 길게  강공격"),P+FVector2D(167,50)*Scale,207*Scale,.94f*Scale);
 	DrawCaption(TEXT("Space  회피     Shift  질주"),P+FVector2D(145,74)*Scale,251*Scale,.93f*Scale);
 }
 
@@ -217,30 +247,62 @@ void ATPSHUD::DrawRemainingEnemies(float Scale)
 	{
 		return;
 	}
-	if (const ARPGBossGameMode* BossMode = GetWorld()->GetAuthGameMode<ARPGBossGameMode>())
+	const auto* WorldMode=GetWorld()->GetAuthGameMode<ARPGWorldGameMode>();
+	const auto* BossMode=Cast<ARPGBossGameMode>(WorldMode);
+	const auto* DungeonMode=Cast<ARPGDungeonMode>(WorldMode);
+	if (const ADuelBoss* Boss=WorldMode && (BossMode || (DungeonMode && DungeonMode->InCombat())) ? WorldMode->GetDuelBoss() : nullptr)
 	{
-		const ARuinsGuardian* Boss = BossMode->GetBoss();
-		if (!Boss) return;
 		const URPGUIStyle& UI = URPGUIStyle::Get();
 		const FVector2D Pos((Canvas->ClipX-514.f*Scale)*.5f,12.f*Scale);
 		auto At = [&](double X, double Y) { return Pos+FVector2D(X,Y)*Scale; };
-		DrawStone(Pos,FVector2D(514,100)*Scale,Scale);
-		DrawCaption(Boss->IsEnraged() ? TEXT("폐허의 수호자   ·   분노") : TEXT("폐허의 수호자"),
+		const auto* Hero=Cast<ATPSCharacter>(GetOwningPawn());
+		const bool Active=Boss->Fighting(Hero);
+		const FLinearColor Frost(.22f,.83f,1.f);
+		DrawStone(Pos,FVector2D(514,Active ? 126 : 100)*Scale,Scale);
+		DrawCaption(Boss->DisplayTitle(),
 			At(257,20),450*Scale,1.16f*Scale,UI.Gold());
 		DrawMeter(UI.StaminaFill,At(1,30),FVector2D(512,36)*Scale,Boss->HealthComponent->GetHealthPercent(),
 			Boss->IsEnraged() ? FLinearColor(2.f,.045f,.08f) : FLinearColor(1.6f,.12f,.09f));
 		DrawCaption(FString::Printf(TEXT("%.0f / %.0f"),Boss->HealthComponent->GetCurrentHealth(),Boss->HealthComponent->GetMaxHealth()),
 			At(257,48),350*Scale,.94f*Scale);
-		DrawCaption(Boss->GetPatternText(),At(257,76),468*Scale,Scale);
+		FString Message=Boss->GetPatternText();
+		FLinearColor Hint=FLinearColor::White;
+		if (Active)
+		{
+			const auto* Gauge=Boss->Stagger.Get();
+			const float Fraction=Gauge->IsBroken() ? Gauge->GetRemaining()/Gauge->Duration : Gauge->GetFraction();
+			DrawPanel(At(36,71),FVector2D(294,7)*Scale,FLinearColor(.085f,.105f,.15f));
+			if (Fraction>0) DrawPanel(At(36,71),FVector2D(294*Fraction,7)*Scale,Gauge->IsBroken() ? UI.Gold() : Frost);
+			const FString Label=Gauge->GetImmunity()>0 ? FString::Printf(TEXT("면역 %.1f초"),Gauge->GetImmunity()) :
+				Gauge->IsBroken() ? TEXT("자세 붕괴") : FString::Printf(TEXT("무력화 %.0f%%"),100*Fraction);
+			DrawCaption(Label,At(407,74),138*Scale,.93f*Scale,Frost);
+			if (Boss->CanParry()) { Message+=TEXT("  ·  [E] 패링"); Hint=Frost; }
+			else if (Boss->GetPhase()==EGuardianPhase::Windup || Boss->GetPhase()==EGuardianPhase::Leap)
+			{
+				Message+=TEXT("  ·  [Space] 회피");
+				Hint=FLinearColor(1.f,.33f,.23f);
+			}
+			FString Prompt;
+			if (Hero->Finisher->CanStart(Boss)) Prompt=TEXT("좌클릭  ·  특수 일격");
+			else if (Boss->GetPhase()==EGuardianPhase::Staggered && !Hero->DuelLocked()) Prompt=TEXT("가까이 접근해 특수 일격");
+			else if (Hero->Parry->CanCounter() && !Gauge->IsBroken()) Prompt=TEXT("패링 성공  ·  좌클릭 반격");
+			if (!Prompt.IsEmpty())
+			{
+				const FVector2D Center(Canvas->ClipX*.5,Canvas->ClipY*.66);
+				DrawStone(Center-FVector2D(150,22)*Scale,FVector2D(300,44)*Scale,Scale);
+				DrawCaption(Prompt,Center,272*Scale,1.22f*Scale,UI.Gold());
+			}
+		}
+		DrawCaption(Message,At(257,Active ? 100 : 76),468*Scale,Scale,Hint);
 		const float Progress = Boss->GetWarningProgress();
 		if (Progress > 0.f)
 		{
-			DrawPanel(At(38,89),FVector2D(438,4)*Scale,FLinearColor(.14f,.07f,.03f));
-			DrawPanel(At(38,89),FVector2D(438*Progress,4)*Scale,
+			DrawPanel(At(38,114),FVector2D(438,4)*Scale,FLinearColor(.14f,.07f,.03f));
+			DrawPanel(At(38,114),FVector2D(438*Progress,4)*Scale,
 				Boss->IsAimLocked() ? FLinearColor(1.f,.22f,.06f) : FLinearColor(1.f,.64f,.09f));
 		}
-		if (BossMode->HasWon())
-			DrawCaption(Boss->GrantedFirstReward() ? TEXT("최초 처치 보상 획득   ·   경험치 500   골드 200") : TEXT("재도전 완료   ·   최초 보상은 이미 수령했습니다"),
+		if (BossMode && BossMode->HasWon())
+			DrawCaption(BossMode->GetBoss()->GrantedFirstReward() ? TEXT("최초 처치 보상 획득   ·   경험치 500   골드 200") : TEXT("재도전 완료   ·   최초 보상은 이미 수령했습니다"),
 				At(257,120),505*Scale,Scale,UI.Gold());
 		return;
 	}
@@ -255,8 +317,8 @@ void ATPSHUD::DrawRemainingEnemies(float Scale)
 		{
 			DrawCaption(Text,Corner+FVector2D(178,Y)*Scale,323*Scale,Scale,Ink);
 		};
-		Line(24,FString::Printf(TEXT("%s    ·    %d / 3    ·    Lv.%d"),Stars ? TEXT("별빛 성소") : TEXT("잿불 광산"),
-			FMath::Min(3,Dungeon->RoomIndex()+1),Dungeon->Level()),Tint);
+		Line(24,FString::Printf(TEXT("%s    ·    %d / %d    ·    Lv.%d"),*Dungeon->DungeonName(),
+			FMath::Min(Dungeon->RoomCount(),Dungeon->RoomIndex()+1),Dungeon->RoomCount(),Dungeon->Level()),Tint);
 		Line(57,Done ? TEXT("탐험 완료  ·  동쪽 귀환석 [F]") : Dungeon->InCombat()
 			? FString::Printf(TEXT("남은 적 %d    ·    전멸 시 다음 문 개방"),Dungeon->Remaining()) : TEXT("동쪽으로 이동해 전투 시작"),FLinearColor::White);
 		const auto* Hero=Cast<ATPSCharacter>(GetOwningPawn());
@@ -286,7 +348,7 @@ void ATPSHUD::DrawRemainingEnemies(float Scale)
 		}
 		return;
 	}
-	if (const ARPGWorldGameMode* WorldMode = GetWorld()->GetAuthGameMode<ARPGWorldGameMode>())
+	if (WorldMode)
 	{
 		const ARPGRegion* Region = GetOwningPawn() ? WorldMode->GetRegionAt(GetOwningPawn()->GetActorLocation()) : nullptr;
 		if (!Region) return;
@@ -296,7 +358,30 @@ void ATPSHUD::DrawRemainingEnemies(float Scale)
 		DrawStone(Position,FVector2D(360,162)*Scale,Scale);
 		DrawArt(UI.Map,At(14,12),FVector2D(50,48)*Scale);
 		DrawCaption(Region->RegionName.ToString(),At(209,25),266*Scale,1.14f*Scale,Region->RegionColor);
-		DrawCaption(Region->bSafeZone ? TEXT("안전 구역   ·   동쪽 길 → 햇살 초원")
+		if (const auto* Cave=FSecretCave::Inside(GetWorld()))
+		{
+			const auto* Hero=Cast<ATPSCharacter>(GetOwningPawn());
+			const auto* P=Hero ? Hero->GetProgression() : nullptr;
+			const bool Earned=P && P->GetProfileView().OpenedTreasures.Contains(Cave->Chest);
+			DrawCaption(TEXT("비밀동굴   ·   서쪽 귀환석 [F]"),At(209,51),266*Scale,.95f*Scale);
+			DrawArt(UI.Divider,At(68,64),FVector2D(224,30)*Scale);
+			DrawCaption(Earned ? TEXT("업적 달성") : TEXT("숨겨진 상자를 찾아보세요"),At(180,105),324*Scale,Scale,UI.Gold());
+			DrawCaption(Earned ? Cave->Achievement : TEXT("업적 상자   0 / 1"),At(180,133),321*Scale,Scale);
+			const float Age=Earned ? float(GetWorld()->GetTimeSeconds()-P->LastAchievementTime()) : 5.f;
+			if (Age>=0 && Age<4)
+			{
+				const float Ease=FMath::SmoothStep(0.f,.32f,Age)*FMath::SmoothStep(0.f,.32f,4.f-Age);
+				const FVector2D Origin(Canvas->ClipX*.5-275*Scale,(-99+130*Ease)*Scale);
+				DrawStone(Origin,FVector2D(378,91)*Scale,Scale);
+				DrawArt(UI.Star,Origin+FVector2D(23,18)*Scale,FVector2D(54,54)*Scale);
+				DrawCaption(TEXT("비밀동굴  ·  업적 달성"),Origin+FVector2D(217,29)*Scale,251*Scale,.92f*Scale,UI.Gold());
+				DrawCaption(Cave->Achievement,Origin+FVector2D(217,60)*Scale,258*Scale,1.32f*Scale);
+			}
+			return;
+		}
+		const bool Canyon=GetWorld()->GetMapName().EndsWith(TEXT("RPG_EmberCanyon"));
+		const bool Grove=GetWorld()->GetMapName().EndsWith(TEXT("RPG_StarGrove"));
+		DrawCaption(Region->bSafeZone ? (Canyon ? TEXT("안전 구역   ·   동쪽 → 불씨 협곡") : Grove ? TEXT("안전 구역   ·   동쪽 → 별내림 숲") : TEXT("안전 구역   ·   동쪽 길 → 햇살 초원"))
 			: FString::Printf(TEXT("사냥터   Lv. %d – %d   ·   서쪽 길 → 마을"),Region->MinLevel,Region->MaxLevel),
 			At(209,50),268*Scale,.91f*Scale);
 		DrawArt(UI.Divider,At(68,64),FVector2D(224,30)*Scale);
@@ -310,8 +395,15 @@ void ATPSHUD::DrawRemainingEnemies(float Scale)
 					: Quest.HerbQuestState == 2 ? TEXT("보상 수령   ·   경험치 150 / 골드 50")
 					: Quest.Herbs >= 3 ? TEXT("미라에게 돌아가 약초를 전달하세요")
 					: FString::Printf(TEXT("햇살 초원에서 약초 채집   %d / 3"),Quest.Herbs);
-				DrawCaption(Title,At(180,108),322*Scale,Scale,UI.Gold());
-				DrawCaption(Objective,At(180,135),322*Scale,.96f*Scale);
+				const bool Trail=Canyon || Grove || (Quest.bTrailAccepted && !Quest.bTrailRewarded) || Quest.HerbQuestState==2;
+				DrawCaption(Trail ? TEXT("두 마을의 불빛   ·   [M] 월드맵") : Title+TEXT("   [M] 지도"),At(180,108),322*Scale,Scale,UI.Gold());
+				DrawCaption(Trail ? Growth->TrailObjective() : Objective,At(180,135),322*Scale,.96f*Scale);
+				if (Quest.Orders)
+				{
+					const int32 Y=Quest.HuntKills>=0 ? 207 : 163;
+					DrawStone(At(0,Y),FVector2D(360,43)*Scale,Scale);
+					DrawCaption(Quest.OrdersReady ? TEXT("토벌 완료   ·   카일에게 보상 수령") : TEXT("토벌 의뢰 진행 중   ·   M으로 확인"),At(180,Y+21),326*Scale,Scale,UI.Gold());
+				}
 				if (Quest.HuntKills>=0)
 				{
 					DrawStone(At(0,163),FVector2D(360,43)*Scale,Scale);
@@ -328,7 +420,11 @@ void ATPSHUD::DrawRemainingEnemies(float Scale)
 			if (!It->FieldRegion || It->HealthComponent->IsDead() || FVector::DistSquared(It->GetActorLocation(), GetOwningPawn()->GetActorLocation()) > FMath::Square(2200.f)) continue;
 			FVector2D Screen;
 			if (!GetOwningPlayerController()->ProjectWorldLocationToScreen(It->GetActorLocation() + FVector(0,0,140), Screen)) continue;
-			DrawLabel(FString::Printf(TEXT("Lv.%d%s"), It->EnemyLevel, It->IsReturningHome() ? TEXT("  RETURNING") : TEXT("")), Screen - FVector2D(36,20) * Scale, URPGUIStyle::Get().HudFont.Get(), FLinearColor::White, Scale);
+			const bool Ranged=It->IsA<ARangedEnemyCharacter>();
+			const TCHAR* Name=Canyon ? (Ranged ? TEXT("잿불 추적자") : TEXT("석탄 약탈자")) :
+				Grove ? (Ranged ? TEXT("달빛 감시자") : TEXT("별숲 망령")) : TEXT("");
+			DrawCaption(FString::Printf(TEXT("Lv.%d  %s"),It->EnemyLevel,It->IsReturningHome() ? TEXT("복귀 중") : Name),
+				Screen-FVector2D(0,14)*Scale,154*Scale,Scale);
 			DrawPanel(Screen - FVector2D(40,0) * Scale, FVector2D(80,5) * Scale, FLinearColor(0.08f,0.08f,0.08f));
 			DrawPanel(Screen - FVector2D(40,0) * Scale, FVector2D(80 * It->HealthComponent->GetHealthPercent(),5) * Scale, FLinearColor(0.85f,0.2f,0.12f));
 		}
@@ -463,7 +559,7 @@ void ATPSHUD::DrawSkillBar(const ATPSCharacter* Character, float Scale)
 	for (int32 Slot=0; Slot<4; ++Slot)
 	{
 		const FVector2D P = Origin+FVector2D(Slot*86,0)*Scale;
-		const ERPGSkill Skill = static_cast<ERPGSkill>(Slot);
+		const ERPGSkill Skill = RPGSkills::ForSlot(Character->IsArcher(), Slot);
 		const FRPGSkillDefinition* Def = Skills->GetSkillData()->Find(Skill);
 		const int32 Rank = Growth ? Growth->GetSkillRank(Skill) : 0;
 		const float Remaining = Skills->GetCooldownRemaining(Skill);
@@ -473,7 +569,7 @@ void ATPSHUD::DrawSkillBar(const ATPSCharacter* Character, float Scale)
 		if (Def)
 		{
 			const FLinearColor Tint = Rank > 0 ? FLinearColor::White : FLinearColor(.22f,.24f,.32f);
-			DrawArt(UI.SkillIcon(Slot),Inner,Size,Tint);
+			DrawArt(UI.SkillIcon(Slot, Character->IsArcher()),Inner,Size,Tint);
 			if (Rank > 0 && Remaining > 0.f)
 			{
 				const float Cooldown = FMath::Clamp(Remaining/FMath::Max(.01f,Def->GetCooldown(Rank)),0.f,1.f);
@@ -493,7 +589,7 @@ void ATPSHUD::DrawSkillBar(const ATPSCharacter* Character, float Scale)
 
 	const FVector2D Left(20*Scale,Canvas->ClipY-90*Scale);
 	DrawStone(Left,FVector2D(314,70)*Scale,Scale);
-	const FSlateBrush* Icons[] = {&UI.Armor,&UI.Bag,&UI.Star,&UI.Dash};
+	const FSlateBrush* Icons[] = {&UI.Armor,&UI.Bag,&UI.Star,&UI.SkillIcon(0, Character->IsArcher())};
 	const TCHAR* Hints[] = {TEXT("P 장비"),TEXT("I 가방"),TEXT("C 스탯"),TEXT("K 스킬")};
 	for (int32 I=0; I<4; ++I)
 	{

@@ -13,9 +13,9 @@
 
 namespace
 {
-	void LoadBrush(FSlateBrush& Brush, const TCHAR* Name, int32 W=34, int32 H=34, float Slice=0.f)
+	void LoadBrush(FSlateBrush& Brush, const TCHAR* Name, int32 W=34, int32 H=34, float Slice=0.f, const TCHAR* Folder=TEXT("Fab"))
 	{
-		const FString Path = FString::Printf(TEXT("/Game/RPG/UI/Fab/T_%s.T_%s"), Name, Name);
+		const FString Path = FString::Printf(TEXT("/Game/RPG/UI/%s/T_%s.T_%s"), Folder, Name, Name);
 		ConstructorHelpers::FObjectFinder<UTexture2D> Texture(*Path);
 		Brush.SetResourceObject(Texture.Object);
 		Brush.SetImageSize(FVector2D(W, H));
@@ -77,6 +77,8 @@ URPGUIStyle::URPGUIStyle()
 	LoadBrush(Nova, TEXT("Nova"), 76, 76);
 	LoadBrush(Barrier, TEXT("Barrier"), 76, 76);
 	LoadBrush(Winter, TEXT("Winter"), 76, 76);
+	for (auto* Name : {TEXT("MultiShot"), TEXT("PiercingShot"), TEXT("ExplosiveArrow"), TEXT("ArrowRain")})
+		LoadBrush(ArcherIcons.AddDefaulted_GetRef(), Name, 76, 76, 0.f, TEXT("Archer"));
 	LoadBrush(Close, TEXT("Close"), 36, 36);
 	LoadBrush(Divider, TEXT("Divider"), 192, 40);
 	Action = ButtonSkin(WideButton);

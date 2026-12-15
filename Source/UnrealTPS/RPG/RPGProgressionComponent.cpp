@@ -1,7 +1,9 @@
 #include "RPGProgressionComponent.h"
 #include "RPGSaveSubsystem.h"
+#include "RPGPlayerController.h"
 #include "../Character/TPSCharacter.h"
 #include "../World/RPGBossGameMode.h"
+#include "../World/RPGSecretPassage.h"
 #include "../World/RPGEquipmentActor.h"
 #include "GameFramework/PlayerState.h"
 #include "EngineUtils.h"
@@ -29,7 +31,7 @@ void URPGProgressionComponent::BeginPlay()
 			if (URPGSaveSubsystem* Save = GI->GetSubsystem<URPGSaveSubsystem>()) Save->LoadInto(this);
 }
 
-float URPGProgressionComponent::GetStat(ERPGStat Stat) const { return GetGrowthData()->StatValue(Stat, Profile) + (Stat == ERPGStat::Melee ? GetEquipmentBonus(ERPGEquipmentSlot::Weapon) : 0.f); }
+float URPGProgressionComponent::GetStat(ERPGStat Stat) const { return GetGrowthData()->StatValue(Stat, Profile) + (Stat == AttackStat() ? GetEquipmentBonus(ERPGEquipmentSlot::Weapon) : 0.f); }
 int32 URPGProgressionComponent::GetRequiredExperience() const { return GetGrowthData()->RequiredExperience(Profile.Level); }
 void URPGProgressionComponent::GrantExperience(int32 Amount) { GrantRewards(Amount, 0); }
 bool URPGProgressionComponent::GrantGuardianVictory()
@@ -91,14 +93,14 @@ bool URPGProgressionComponent::RestoreProfile(const FRPGProfile& Saved)
 
 int32 URPGProgressionComponent::GetSkillRank(ERPGSkill Skill) const
 {
-	const int32 Index = static_cast<int32>(Skill);
-	return Index < int32(ERPGSkill::Count) && Profile.SkillRanks.IsValidIndex(Index) ? Profile.SkillRanks[Index] : 0;
+	const int32 Index = RPGSkills::SlotOf(Profile.bArcher, Skill);
+	return Profile.SkillRanks.IsValidIndex(Index) ? Profile.SkillRanks[Index] : 0;
 }
 
 bool URPGProgressionComponent::LearnOrUpgradeSkill(ERPGSkill Skill)
 {
-	const int32 Index = static_cast<int32>(Skill);
-	if (!GetOwner() || !GetOwner()->HasAuthority() || Index >= int32(ERPGSkill::Count) || !Profile.SkillRanks.IsValidIndex(Index)
+	const int32 Index = RPGSkills::SlotOf(Profile.bArcher, Skill);
+	if (!GetOwner() || !GetOwner()->HasAuthority() || !Profile.SkillRanks.IsValidIndex(Index)
 		|| Profile.SkillPoints < 1 || Profile.SkillRanks[Index] >= 3) return false;
 	--Profile.SkillPoints;
 	++Profile.SkillRanks[Index];
@@ -176,6 +178,18 @@ bool URPGProgressionComponent::CanChangeEquipment() const
  const auto* Boss = GetWorld()->GetAuthGameMode<ARPGBossGameMode>();
  return !Boss || Boss->CanReturn();
 }
+bool URPGProgressionComponent::TransferGear(FGuid Id, bool Deposit)
+{
+	const auto* State = Cast<APlayerState>(GetOwner());
+	const auto* Hero = State ? Cast<ATPSCharacter>(State->GetPawn()) : nullptr;
+	const auto* PC = Hero ? Cast<ARPGPlayerController>(Hero->GetController()) : nullptr;
+	if (!PC || !PC->CanUseTownMenu() || Hero->GetProgression() != this) return false;
+	auto* Save = PC->GetGameInstance()->GetSubsystem<URPGSaveSubsystem>();
+	if (!Save || !Save->TransferGear(Profile,Id,Deposit)) return false;
+	OnProgressionChanged.Broadcast();
+	return true;
+}
+
 bool URPGProgressionComponent::CanUseBlacksmith() const
 {
  if (!CanChangeEquipment()) return false;
@@ -260,9 +274,17 @@ bool URPGProgressionComponent::ResolveEnhancement(FGuid Id, int32 Roll, bool bTe
  return true;
 }
 
-void URPGProgressionComponent::GrantDungeonLoot(bool bStars, int32 Level, bool bElite)
+bool URPGProgressionComponent::HasSpecial(ERPGSpecialOption Option) const
+{
+	return Option != ERPGSpecialOption::None && Profile.Equipment.ContainsByPredicate(
+		[Option](const FRPGEquipmentInstance& Item) { return Item.bEquipped && Item.Special == Option; });
+}
+
+void URPGProgressionComponent::GrantDungeonLoot(bool bStars, int32 Level, bool bElite, bool bBoss)
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority()) return;
+	if (bBoss) CreditExpedition(bStars ? ERPGExpedition::StarSanctum : ERPGExpedition::EmberMine);
+	else if (bElite) CreditExpedition(bStars ? ERPGExpedition::MoonVault : ERPGExpedition::CinderPit);
 	const int32 Rank = FMath::Clamp(Level - (bStars ? 10 : 7),0,2);
 	const int32 Gems = bElite ? 3 : 1;
 	const int32 Stones = (bStars ? 3 : 2) + Rank;
@@ -272,9 +294,46 @@ void URPGProgressionComponent::GrantDungeonLoot(bool bStars, int32 Level, bool b
 	const FString Supplies = FString::Printf(TEXT("%s +%d  ·  강화석 +%d"), bStars ? TEXT("별빛 결정") : TEXT("잿불 결정"), Gems, Stones);
 	if (bElite)
 	{
-		const auto Grade = bStars || FMath::RandHelper(100)<25 ? ERPGGrade::Epic : ERPGGrade::Rare;
-		AddLoot(ERPGEquipmentSlot(FMath::RandHelper(3)),Grade,false,TEXT("  ·  ")+Supplies);
+		const auto Grade = bBoss && (bStars || FMath::RandHelper(100)<25) ? ERPGGrade::Epic : ERPGGrade::Rare;
+		const auto Special = !bBoss ? ERPGSpecialOption::None
+			: bStars ? ERPGSpecialOption::StarReflux : ERPGSpecialOption::EmberBurst;
+		AddLoot(ERPGEquipmentSlot(FMath::RandHelper(3)), Grade, false, TEXT("  ·  ")+Supplies, Special);
 	}
 	else Notify(Supplies);
 	GrantRewards((bStars ? 165 : 115) + Rank*25 + (bElite ? 140 : 0), 30+Rank*10+(bStars ? 15 : 0));
+}
+
+void URPGProgressionComponent::DiscoverTown(int32 Index)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || Index<0 || Index>2) return;
+	const bool NewTown = (Profile.TownsVisited & (1<<Index)) == 0;
+	if (!NewTown && Profile.LastTown == Index) return;
+	Profile.LastTown = uint8(Index);
+	Profile.TownsVisited |= 1<<Index;
+	if (NewTown) Notify(Index==1 ? TEXT("화롯골 발견  ·  M으로 빠른 이동 가능") : TEXT("달샘 마을 발견  ·  M으로 빠른 이동 가능"));
+	Commit();
+}
+
+bool URPGProgressionComponent::ClaimTreasure(FName Key)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || Key.IsNone() || Profile.OpenedTreasures.Contains(Key)) return false;
+	if (const auto* Cave=FSecretCave::ByChest(Key))
+	{
+		if (FSecretCave::Inside(GetWorld())!=Cave) return false;
+		Profile.OpenedTreasures.Add(Key);
+		AchievementTime=GetWorld()->GetTimeSeconds();
+		Commit();
+		return true;
+	}
+	if (Profile.Gold>MAX_int64-80 || Profile.Materials[1]>MAX_int32-2)
+	{
+		Notify(TEXT("골드 또는 강화석 보유 한도를 확인하세요."));
+		return false;
+	}
+	Profile.OpenedTreasures.Add(Key);
+	Profile.Gold+=80;
+	Profile.Materials[1]+=2;
+	Notify(TEXT("숨겨진 보물상자  ·  골드 +80  ·  강화석 +2"),ERPGGrade::Legendary);
+	Commit();
+	return true;
 }

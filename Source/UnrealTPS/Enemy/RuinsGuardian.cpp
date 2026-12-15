@@ -1,4 +1,5 @@
 #include "RuinsGuardian.h"
+#include "../Components/DuelComponents.h"
 #include "AIController.h"
 #include "Animation/AnimSequenceBase.h"
 #include "../Character/TPSLayeredAnimInstance.h"
@@ -21,6 +22,16 @@
 
 ARuinsGuardian::ARuinsGuardian()
 {
+	auto Clip=[](const TCHAR* Name)
+	{
+		const FString Path=FString(TEXT("/Game/ParagonMinions/Characters/Buff/Buff_White/Animations/"))+Name;
+		return ConstructorHelpers::FObjectFinder<UAnimSequenceBase>(*Path).Object;
+	};
+	Recoil=Clip(TEXT("Melee_Hit_Front_05_A"));
+	BraceHit=Clip(TEXT("Melee_Knock_Bwd_01_A"));
+	Collapse=Clip(TEXT("Melee_Stun_01_B"));
+	Kneel=Clip(TEXT("Melee_Stun_02_B"));
+	Rise=Clip(TEXT("Melee_Stun_03_B"));
 	AIControllerClass = AAIController::StaticClass();
 	PatrolSpeed = ChaseSpeed = 360.f;
 	CorpseLifetime = 0;
@@ -97,6 +108,9 @@ void ARuinsGuardian::Activate(ATPSCharacter* Player)
 }
 void ARuinsGuardian::AbortEncounter()
 {
+	if (Target.IsValid()) Target->Parry->Reset();
+	Stagger->Reset();
+	RecoilTime=0;
 	ResetLeap(true);
 	LeapCooldown=0.f;
 	bComboActive=false;
@@ -115,21 +129,12 @@ void ARuinsGuardian::AbortEncounter()
 		Motion->PlaySequence(LocomotionAnimation, true, 1.f, false);
 	}
 }
-void ARuinsGuardian::ApplyFreeze(float Duration)
-{
-	if (!HasAuthority() || !FMath::IsFinite(Duration) || Duration <= 0 || Phase == EGuardianPhase::Dormant || HealthComponent->IsDead() || GetWorld()->GetTimeSeconds() < FreezeImmuneUntil) return;
-	FreezeImmuneUntil = GetWorld()->GetTimeSeconds() + 5.f;
-	Super::ApplyFreeze(FMath::Min(Duration,.3f));
-}
-void ARuinsGuardian::ApplySlow(float Fraction, float Duration)
-{
-	Super::ApplySlow(FMath::Clamp(Fraction,0.f,.15f),Duration);
-}
 void ARuinsGuardian::GrantDeathRewards(AController* InstigatedBy)
 {
 	if (!HasAuthority() || !HealthComponent->IsDead() || Phase==EGuardianPhase::Dead) return;
 	ResetLeap(true);
 	Phase = EGuardianPhase::Dead;
+	Stagger->Reset();
 	bComboActive=false;
 	Telegraph->ClearInstances();
 	AController* Credit = InstigatedBy ? InstigatedBy : (Target.IsValid() ? Target->GetController() : nullptr);
@@ -365,6 +370,7 @@ void ARuinsGuardian::TickCombo(float DeltaTime)
 		if (PhaseTime>KINDA_SMALL_NUMBER) break;
 		if (Phase==EGuardianPhase::ComboLink) { BeginComboStrike(); continue; }
 		TryHit(AttackOrigin,AttackOrigin);
+		if (Phase>=EGuardianPhase::Parried) return;
 		// Damage may synchronously abort the encounter if this strike kills the player.
 		if (!bComboActive || !Target.IsValid() || Target->IsDead()) { AbortEncounter(); return; }
 		Impact(AttackOrigin+AttackDirection*200.f-FVector(0,0,140));
@@ -425,6 +431,7 @@ void ARuinsGuardian::TryHit(const FVector& From, const FVector& To)
 	if (GetWorld()->LineTraceSingleByChannel(Block,From,P,ECC_Visibility,Query)) return;
 	// Consume even when an invulnerability frame rejects the hit: no late hit during the same charge.
 	bHitThisAttack = true;
+	if (TryDeflect()) return;
 	const float Damage = Attack == EGuardianAttack::Slam ? 25.f : Attack == EGuardianAttack::Charge ? 30.f : 35.f;
 	if (Target->GetHealthComponent()->TakeDamage(Damage,GetController(),this)>0) Impact(P);
 }
@@ -543,6 +550,7 @@ void ARuinsGuardian::UpdateFootwork()
 
 void ARuinsGuardian::UpdateMotion()
 {
+	if (Phase>=EGuardianPhase::Parried) { DuelMotion(); return; }
 	if (Phase == EGuardianPhase::Charge)
 	{
 		Motion->PlaySequence(SprintAnimation, true, AttackChargeSpeed * GetSlowMultiplier() / 1100.f, false, .08f);
@@ -607,7 +615,10 @@ void ARuinsGuardian::Tick(float Dt)
 	if (HealthComponent->IsDead() || Phase==EGuardianPhase::Dormant) return;
 	if (!Target.IsValid() || Target->IsDead()) { AbortEncounter(); return; }
 	LeapCooldown=FMath::Max(0.f,LeapCooldown-Dt);
-	TickPattern(Dt);
+	Stagger->Update(Dt);
+	if (Phase>=EGuardianPhase::Parried) TickDuel(Dt);
+	else TickPattern(Dt);
+	if (Stagger->IsFull() && !Stagger->IsBroken() && !bLeapInFlight && Fighting(Target.Get())) BeginStagger();
 	UpdateMotion();
 	UpdateTelegraph();
 }
@@ -664,6 +675,7 @@ void ARuinsGuardian::TickPattern(float Dt)
 		FHitResult Block;
 		AddActorWorldOffset(AttackDirection*Step,true,&Block);
 		TryHit(From,GetActorLocation());
+		if (Phase>=EGuardianPhase::Parried) return;
 		if (!Target.IsValid() || Target->IsDead()) { AbortEncounter(); return; }
 		ChargeRemaining-=FVector::Dist2D(From,GetActorLocation());
 		if (Block.bBlockingHit || ChargeRemaining<=1.f) { Impact(GetActorLocation()); FinishAttack(); }
@@ -683,6 +695,9 @@ FString ARuinsGuardian::GetPatternText() const
 {
 	if (Phase==EGuardianPhase::Dormant) return TEXT("권장 Lv.5–6 · 안쪽 원으로 들어가면 전투 시작");
 	if (Phase==EGuardianPhase::Dead) return TEXT("수호자 처치 · 입구의 귀환 지점 [F]");
+	if (Phase==EGuardianPhase::Parried) return TEXT("패링 성공");
+	if (Phase==EGuardianPhase::StaggerRecover) return TEXT("수호자 기상");
+	if (Stagger->IsBroken()) return FString::Printf(TEXT("무력화  %.1f초"),Stagger->GetRemaining());
 	if (Phase==EGuardianPhase::Recovery) return TEXT("공격 기회!");
 	if (Attack==EGuardianAttack::LeapSlam && Phase==EGuardianPhase::Windup) return TEXT("도약 강타 · 착지 위치 추적 중");
 	if (Phase==EGuardianPhase::Leap) return TEXT("도약 강타 · 착지 원 밖으로 이동 / 회피");
@@ -694,4 +709,90 @@ FString ARuinsGuardian::GetPatternText() const
 	if (Phase==EGuardianPhase::Windup || Phase==EGuardianPhase::Charge)
 		return Attack==EGuardianAttack::Slam ? TEXT("내려치기 · 옆으로 회피") : Attack==EGuardianAttack::Charge ? TEXT("돌진 · 경로에서 벗어나기") : TEXT("충격파 · 원 밖으로 이동 / 회피");
 	return IsEnraged() ? TEXT("분노 · 움직임을 살피고 있다") : TEXT("움직임을 살피고 있다");
+}
+
+bool ARuinsGuardian::CanParry() const
+{
+	return (Phase==EGuardianPhase::Windup || Phase==EGuardianPhase::ComboLink || Phase==EGuardianPhase::Charge)
+		&& (Attack==EGuardianAttack::Slam || Attack==EGuardianAttack::Charge);
+}
+
+void ARuinsGuardian::InterruptPattern(EGuardianPhase Next)
+{
+	if (Attack==EGuardianAttack::LeapSlam && Phase==EGuardianPhase::Windup) ResetLeap(false);
+	bComboActive=false;
+	bHitThisAttack=true;
+	ChargeRemaining=0;
+	Phase=Next;
+	Telegraph->ClearInstances();
+	ClearFreezeForDuel();
+	ConsumeMovementInputVector();
+	GetCharacterMovement()->StopMovementImmediately();
+}
+
+void ARuinsGuardian::DuelMotion()
+{
+	if (Phase==EGuardianPhase::Parried)
+	{
+		const float Age=ParryStun-PhaseTime;
+		const float Push=FMath::SmoothStep(.06f,.32f,Age);
+		const float Back=FMath::SmoothStep(.4f,ParryStun,Age);
+		if (RecoilTime>0)
+		{
+			Motion->SampleSequence(LocomotionAnimation,.1f,.09f);
+			Motion->OverlayReaction(Recoil,1.f-RecoilTime/.32f,1.f);
+			Motion->SetDuelPose(0,-.8f*RecoilTime/.32f,-.25f);
+		}
+		else
+		{
+			if (Attack==EGuardianAttack::Charge)
+				Motion->SampleSequence(BraceHit,.07f+.36f*Push+.52f*Back,.06f);
+			else
+			{
+				// Keep the actual contact pose for the first 60 ms, then release the arm.
+				const float Contact=ComboStrike==0 ? .19f : ComboStrike==1 ? .18f : .22f;
+				auto* Strike=ComboStrike==0 ? AttackAnimation.Get() : ComboStrike==1 ? SweepAnimation.Get() : ShockAnimation.Get();
+				Motion->SampleSequence(Strike,Contact+.18f*Push+(.82f-Contact)*Back,.04f);
+				Motion->OverlayReaction(Recoil,.36f*Push+.64f*Back,1.f-Back);
+			}
+			Motion->SetDuelPose(0,(ComboStrike==1 ? -.85f : .85f)*(Push-Back),-.6f*(Push-Back));
+		}
+	}
+	else if (Phase==EGuardianPhase::StaggerEnter)
+	{
+		const float T=FMath::Clamp(1.f-PhaseTime/.48f,0.f,1.f);
+		Motion->SampleSequence(Collapse,T,.09f);
+		Motion->SetDuelPose(0,-.4f*FMath::Sin(PI*T),T);
+	}
+	else if (Phase==EGuardianPhase::Staggered)
+	{
+		const float Age=Stagger->Duration-Stagger->GetRemaining();
+		Motion->SampleSequence(Kneel,FMath::Fmod(Age,1.5f)/1.5f,.13f);
+		Motion->SetDuelPose(0,.08f*FMath::Sin(Age*3),.92f+.08f*FMath::Cos(Age*4));
+	}
+	else if (Phase==EGuardianPhase::StaggerRecover)
+	{
+		const float T=FMath::Clamp(1.f-PhaseTime/.68f,0.f,1.f);
+		Motion->SampleSequence(Rise,T,.15f);
+		Motion->SetDuelPose(0,0,1.f-T);
+	}
+}
+
+void ARuinsGuardian::SampleFinisher(float Time)
+{
+	if (Phase!=EGuardianPhase::FinisherVictim) return;
+	const float Push=FMath::SmoothStep(1.25f,1.7f,Time);
+	const float Back=FMath::SmoothStep(1.7f,2.f,Time);
+	if (Time<UCombatFinisherComponent::Contact) Motion->SampleSequence(Kneel,.15f+.42f*Time,.15f);
+	else
+	{
+		Motion->SampleSequence(Kneel,.61f+.32f*Push,.04f);
+		Motion->OverlayReaction(Recoil,.12f+.58f*Push+.25f*Back,1.f-Back);
+	}
+	Motion->SetDuelPose(0,-.75f*(Push-Back),1.f-1.55f*Push+1.25f*Back);
+}
+
+FString ARuinsGuardian::DisplayTitle() const
+{
+	return IsEnraged() ? TEXT("폐허의 수호자   ·   분노") : TEXT("폐허의 수호자");
 }

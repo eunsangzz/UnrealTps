@@ -10,6 +10,7 @@ class UNREALTPS_API ARPGBossGameMode : public ARPGWorldGameMode
 public:
 	ARPGBossGameMode();
 	virtual void StartPlay() override;
+	ADuelBoss* GetDuelBoss() const override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void RespawnInTown(AController* PlayerController) override;
 	class ARuinsGuardian* GetBoss() const { return Boss; }

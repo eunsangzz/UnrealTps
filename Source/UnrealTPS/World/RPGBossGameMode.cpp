@@ -6,6 +6,7 @@
 #include "GameFramework/PlayerController.h"
 
 ARPGBossGameMode::ARPGBossGameMode() { PrimaryActorTick.TickInterval=.025f; }
+ADuelBoss* ARPGBossGameMode::GetDuelBoss() const { return Boss; }
 void ARPGBossGameMode::StartPlay()
 {
 	Super::StartPlay();

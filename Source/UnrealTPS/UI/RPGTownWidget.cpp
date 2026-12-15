@@ -33,7 +33,7 @@ TSharedRef<SWidget> URPGTownWidget::RebuildWidget()
 	if (!Vendor.IsValid() || !Growth.IsValid()) return SNullWidget::NullWidget;
 	const auto& UI = URPGUIStyle::Get();
 	const auto Role = Vendor->Service;
-	const auto* Icon = Role==ERPGTownRole::Merchant ? &UI.Coin : Role==ERPGTownRole::Alchemist ? &UI.Heart : &UI.Map;
+	const auto* Icon = Role==ERPGTownRole::Merchant ? &UI.Coin : (Role==ERPGTownRole::Alchemist || Role==ERPGTownRole::Apothecary) ? &UI.Heart : &UI.Map;
 	Balance = TownUI::Label(TEXT(""),16);
 	Message = TownUI::Label(TEXT(""),16,UI.Gold());
 	return SNew(SOverlay)
@@ -128,8 +128,35 @@ void URPGTownWidget::Refresh()
 		if (P.HerbQuestState!=2) Line(TEXT("미라의 심부름에도 약초 3개가 필요해요. 의뢰에 쓸 약초를 남겨 두세요."));
 		Action(FString::Printf(TEXT("물약 1개 조제     ·     약초 1개 + %d 골드"),URPGEquipmentData::BrewPrice),[this](){Growth->BrewPotion(Vendor.Get());});
 		break;
+	case ERPGTownRole::Apothecary:
+		Line(TEXT("먼 길을 떠나기 전 물약을 챙기세요. 약초는 필요 없어요."));
+		Line(TEXT("회복 물약  ·  최대 체력 35% 회복  ·  Q 사용  ·  재사용 12초"),UI.Gold());
+		Action(FString::Printf(TEXT("물약 1개 구매    ·    %d 골드"),URPGProgressionComponent::OutpostPrice),
+			[this](){Growth->BuyPotion(Vendor.Get());},UI.Gold());
+		break;
 	case ERPGTownRole::Ranger:
-		Line(TEXT("초원이나 폐허에서 적을 처치하고 돌아오면 희귀 장비를 드리죠."));
+		Line(TEXT("메인 퀘스트   /   두 마을의 불빛"),UI.Gold());
+		if (!P.bTrailAccepted)
+		{
+			Line(TEXT("협곡의 화로도 숲의 등불도 꺼져 가고 있어요. 두 마을로 가는 길을 열고 불씨와 별빛을 되찾아 주세요."));
+			Line(TEXT("지역별 필드 적 3마리와 던전 2곳씩  ·  경험치 800 / 골드 500"));
+			Action(TEXT("두 마을의 불빛 수락"),[this](){Growth->ManageTrail(Vendor.Get());},UI.Gold());
+		}
+		else if (P.bTrailRewarded) Line(TEXT("두 마을의 밤길이 다시 밝아졌어요. 고맙습니다.  ·  보상 수령 완료"));
+		else if (P.TrailReady()) Action(TEXT("카일에게 보고   ·   경험치 800 / 골드 500"),[this](){Growth->ManageTrail(Vendor.Get());},UI.Gold());
+		else Line(Growth->TrailObjective()+TEXT("    ·    전체 진행은 M에서 확인"));
+		Line(TEXT("던전 토벌   /   반복 의뢰   ·   수락 후 마지막 적을 처치하고 돌아오세요."),UI.Gold());
+		for (int32 I=0;I<4;++I)
+		{
+			const auto Trip=ERPGExpedition(I);
+			const FString Name=Growth->TripName(Trip);
+			const int32 Bit=1<<I;
+			if ((P.Orders&Bit) && !(P.OrdersReady&Bit)) Line(Name+TEXT("    ·    토벌 진행 중"));
+			else Action(FString::Printf(TEXT("%s    ·    %s    /    %d 골드"),*Name,
+				P.OrdersReady&Bit ? TEXT("보상 받기") : TEXT("토벌 수락"),Growth->OrderGold(Trip)),
+				[this,Trip](){Growth->ManageOrder(Vendor.Get(),Trip);},P.OrdersReady&Bit ? UI.Gold() : FLinearColor::White);
+		}
+		Line(TEXT("필드 사냥   /   희귀 장비 의뢰"),UI.Gold());
 		if (P.HuntKills<0)
 		{
 			Line(FString::Printf(TEXT("반복 의뢰   ·   필드 적 %d마리   ·   받을 장비를 선택하세요"),URPGEquipmentData::ContractGoal),UI.Gold());

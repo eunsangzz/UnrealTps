@@ -9,6 +9,16 @@ class UNREALTPS_API ARPGPlayerController : public APlayerController
 {
 	GENERATED_BODY()
 public:
+	void ToggleAtlas();
+	void OpenPauseMenu();
+	bool CanUseTownMenu() const;
+	bool CanReturnToRoster() const { return CanUseTownMenu(); }
+	void OpenStorageFromInventory();
+	bool LeaveGame(bool bQuit);
+	class URPGMenuWidget* PauseMenu() const;
+	bool IsAtlasOpen() const;
+	bool CanTravelTo(int32 Town) const;
+	bool TravelTo(int32 Town);
 	void ToggleStats();
 	void OpenTownService(class ARPGTownNPC* NPC);
 	ARPGTownNPC* GetTownService() const;
@@ -47,4 +57,5 @@ private:
  UPROPERTY() TObjectPtr<class URPGEquipmentWidget> BlacksmithMenu;
  UPROPERTY() TArray<TObjectPtr<class URPGEquipmentWidget>> LiveMenus;
 	bool bPreviousCursor = false;
+	bool bTravelPending = false;
 };

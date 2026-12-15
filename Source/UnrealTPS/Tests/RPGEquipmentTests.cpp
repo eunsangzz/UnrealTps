@@ -15,6 +15,7 @@
 #include "UnrealClient.h"
 #include "../RPG/RPGEquipmentData.h"
 #include "../RPG/RPGProgressionComponent.h"
+#include "RPGTestProfile.h"
 #include "../RPG/RPGPlayerController.h"
 #include "../RPG/RPGSaveSubsystem.h"
 #include "../World/RPGEquipmentActor.h"
@@ -87,7 +88,7 @@ bool FRPGEquipmentVerify::Update()
  auto Menus=[&](){ TArray<UUserWidget*> Widgets; UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World,Widgets,URPGEquipmentWidget::StaticClass()); return Widgets.Num(); };
  if(Stage==0)
  {
-  P->RestoreProfile(FRPGProfile());
+  P->RestoreProfile(RPGTestFreshProfile(P->GetProfileView()));
   for(TActorIterator<ARPGFieldSpawn> It(World);It;++It) It->SetActorTickEnabled(false);
   for(TActorIterator<AEnemyCharacter> It(World);It;++It) { It->SetActorTickEnabled(false); if(It->GetController()) It->GetController()->Destroy(); }
   Test->TestFalse(TEXT("Cannot craft away from smith"),P->CraftEquipment(ERPGEquipmentSlot::Weapon));
@@ -126,7 +127,7 @@ bool FRPGEquipmentVerify::Update()
   FString Slot; FParse::Value(FCommandLine::Get(),TEXT("RPGTestSaveSlot="),Slot);
   auto* Disk=Cast<URPGSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot,0));
   Test->TestTrue(TEXT("Equipment autosaved"),Disk && Disk->Version==URPGSaveGame::CurrentVersion && Disk->Profile.Equipment.Num()==4);
-  if(Disk) { P->RestoreProfile(FRPGProfile()); P->RestoreProfile(Disk->Profile); }
+  if(Disk) { P->RestoreProfile(RPGTestFreshProfile(P->GetProfileView())); P->RestoreProfile(Disk->Profile); }
   Test->TestEqual(TEXT("Pity survives disk restore"),P->GetProfile().Equipment[1].Failures,1);
   Test->TestEqual(TEXT("Equipped bonuses survive restore"),P->GetEquipmentBonus(ERPGEquipmentSlot::Weapon),25.f);
   auto Forge=Saved;

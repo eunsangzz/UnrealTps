@@ -29,6 +29,9 @@ bool URPGEquipmentData::IsValidInventory(const TArray<FRPGEquipmentInstance>& It
   if (uint8(Item.Grade)>uint8(ERPGGrade::Legendary) || uint8(Item.Secondary)>2
       || (Item.Grade!=ERPGGrade::Common && Item.Slot==Item.Secondary)
       || (Item.bGuardian && Item.Grade<ERPGGrade::Rare)) return false;
+  if (Item.Special != ERPGSpecialOption::None &&
+      (Item.bGuardian || uint8(Item.Special) > uint8(ERPGSpecialOption::StarReflux)
+       || (Item.Grade != ERPGGrade::Epic && !(Item.Special == ERPGSpecialOption::EmberBurst && Item.Grade == ERPGGrade::Rare)))) return false;
   Ids.Add(Item.Id);
   if (Item.bEquipped) { if (Slots.Contains(Item.Slot)) return false; Slots.Add(Item.Slot); }
  }
@@ -87,7 +90,10 @@ FLinearColor URPGEquipmentData::GradeColor(ERPGGrade Grade)
 }
 FString URPGEquipmentData::ItemName(const FRPGEquipmentInstance& Item)
 {
- return FString::Printf(TEXT("[%s] %s%s +%d"),*GradeName(Item.Grade),Item.bGuardian ? TEXT("수호자의 ") : TEXT(""),*SlotName(Item.Slot),Item.Enhancement);
+ const TCHAR* Prefix = Item.Special == ERPGSpecialOption::EmberBurst ? TEXT("잿불 ")
+                     : Item.Special == ERPGSpecialOption::StarReflux ? TEXT("별빛 ")
+                     : Item.bGuardian ? TEXT("수호자의 ") : TEXT("");
+ return FString::Printf(TEXT("[%s] %s%s +%d"),*GradeName(Item.Grade),Prefix,*SlotName(Item.Slot),Item.Enhancement);
 }
 FString URPGEquipmentData::ItemStats(const FRPGEquipmentInstance& Item) const
 {
@@ -95,7 +101,7 @@ FString URPGEquipmentData::ItemStats(const FRPGEquipmentInstance& Item) const
  {
   const float Value = ItemBonus(Item,Stat);
   if (Stat==ERPGEquipmentSlot::Boots) return FString::Printf(TEXT("이동 속도 +%.1f%%"),Value*100.f);
-  return FString::Printf(TEXT("%s +%.0f"),Stat==ERPGEquipmentSlot::Armor ? TEXT("방어력") : TEXT("근접 공격력"),Value);
+  return FString::Printf(TEXT("%s +%.0f"),Stat==ERPGEquipmentSlot::Armor ? TEXT("방어력") : TEXT("무기 공격력"),Value);
  };
  FString Result = Line(Item.Slot);
  if (Item.Grade!=ERPGGrade::Common) Result += TEXT("  ·  ") + Line(Item.Secondary);

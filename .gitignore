@@ -28,6 +28,9 @@ Automation_*.sln
 *.dll
 *.lib
 
+# Install the original Fab pack locally (see Docs/Sparrow.md).
+/Content/ParagonSparrow/
+
 # OS generated files
 .DS_Store
 Thumbs.db

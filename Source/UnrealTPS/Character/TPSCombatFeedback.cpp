@@ -1,4 +1,7 @@
 #include "TPSCharacter.h"
+#include "../RPG/RPGProgressionComponent.h"
+#include "../Components/RPGSkillComponent.h"
+#include "../Components/DuelComponents.h"
 #include "TPSLayeredAnimInstance.h"
 #include "../Enemy/EnemyCharacter.h"
 #include "Camera/CameraTypes.h"
@@ -12,7 +15,7 @@
 void ATPSCharacter::ConfirmImpact(AEnemyCharacter* Enemy, float AppliedDamage)
 {
 	if (!Enemy || AppliedDamage <= 0.f || GetNetMode() == NM_DedicatedServer) return;
-	const bool bStrong = bMeleeContact && (bHeavyAttack || ComboIndex == 2);
+	const bool bStrong = bMeleeContact && (bHeavyAttack || ComboIndex == 2 || DuelLocked());
 	const FVector Center = Enemy->GetActorLocation();
 	const float Height = Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 	const float Now = GetWorld()->GetTimeSeconds();
@@ -24,8 +27,8 @@ void ATPSCharacter::ConfirmImpact(AEnemyCharacter* Enemy, float AppliedDamage)
 	if (!bMeleeContact) return;
 	const FVector Normal = (GetActorLocation() - Center).GetSafeNormal2D();
 	const FVector Contact = Center + Normal * Enemy->GetCapsuleComponent()->GetScaledCapsuleRadius();
-	if (ContactEffect)
-		UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), ContactEffect, Contact, Normal.Rotation(), FVector(bStrong ? 1.1f : .75f));
+	if (auto* Effect = IsArcher() ? Sparrow.Spark.Get() : ContactEffect.Get())
+		UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Effect, Contact, Normal.Rotation(), FVector(bStrong ? 1.1f : .75f));
 	if (bImpactPlayed) return;
 	bImpactPlayed = true;
 	if (ContactSound) UGameplayStatics::PlaySoundAtLocation(this, ContactSound, Contact, bStrong ? .42f : .22f, bStrong ? 1.22f : 1.65f);
@@ -38,6 +41,7 @@ void ATPSCharacter::ConfirmImpact(AEnemyCharacter* Enemy, float AppliedDamage)
 void ATPSCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
+	Finisher->FrameCamera(OutResult);
 	const float Age = (GetWorld()->GetTimeSeconds() - ImpactTime) / .16f;
 	if (Age < 0 || Age >= 1 || IsDead()) return;
 	const float Kick = CameraImpulse * ImpactCameraScale * FMath::Square(1.f - Age);
@@ -50,7 +54,14 @@ void ATPSCharacter::TryPerfectDodge()
 {
 	if (!bIsDodging || GetNetMode() != NM_Standalone || GetWorld()->GetTimeSeconds() > PerfectWindowEnd) return;
 	PerfectWindowEnd = -1.f;
-	PerfectLabelEnd = GetWorld()->GetTimeSeconds() + .6f;
+	const double Now = GetWorld()->GetTimeSeconds();
+	PerfectLabelEnd = Now + .6f;
+	if (auto* Progression = GetProgression(); Progression && Now >= RefluxReady &&
+		Progression->HasSpecial(ERPGSpecialOption::StarReflux) && SkillComponent->ReduceActiveCooldowns(1.5))
+	{
+		RefluxReady = Now + 4.0;
+		Progression->Notify(TEXT("별빛 환류  ·  스킬 재사용 시간 -1.5초"), ERPGGrade::Epic);
+	}
 	// Never replace another system's playback rate.
 	if (!FMath::IsNearlyEqual(UGameplayStatics::GetGlobalTimeDilation(this), 1.f)) return;
 	bOwnsSlowMotion = true;
@@ -74,6 +85,7 @@ void ATPSCharacter::EndPerfectDodge()
 
 void ATPSCharacter::EndPlay(const EEndPlayReason::Type Reason)
 {
+	Parry->Reset();
 	EndPerfectDodge();
 	Super::EndPlay(Reason);
 }

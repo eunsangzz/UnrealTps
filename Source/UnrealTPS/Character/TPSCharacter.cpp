@@ -1,6 +1,10 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "TPSCharacter.h"
+#include "../Components/DuelComponents.h"
+#include "../Enemy/DuelBoss.h"
+#include "../World/RPGDungeon.h"
+#include "../World/RPGSecretPassage.h"
 #include "Particles/ParticleSystem.h"
 #include "Sound/SoundBase.h"
 #include "TPSLayeredAnimInstance.h"
@@ -41,9 +45,13 @@
 ATPSCharacter::ATPSCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	Parry=CreateDefaultSubobject<UParryComponent>(TEXT("Parry"));
+	Finisher=CreateDefaultSubobject<UCombatFinisherComponent>(TEXT("Finisher"));
 	static ConstructorHelpers::FObjectFinder<UParticleSystem> Contact(TEXT("/Game/ParagonAurora/FX/Particles/Abilities/Primary/FX/P_Aurora_Melee_SucessfulImpact"));
 	static ConstructorHelpers::FObjectFinder<USoundBase> Strike(TEXT("/Game/RPG/Boss/S_GuardianImpact"));
 	ContactEffect = Contact.Object;
+	EmberEffect = ConstructorHelpers::FObjectFinder<UParticleSystem>(
+		TEXT("/Game/ParagonMinions/FX/Particles/Buffs/Buff_Red/FX/P_Buff_Red_BigSmash_Impact")).Object;
 	ContactSound = Strike.Object;
 
 	bUseControllerRotationPitch = false;
@@ -63,6 +71,7 @@ ATPSCharacter::ATPSCharacter()
 	static ConstructorHelpers::FObjectFinder<USkeletalMesh> AuroraMesh(
 		TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Meshes/Aurora.Aurora"));
 	GetMesh()->SetSkeletalMesh(AuroraMesh.Object);
+	LoadSparrow();
 	GetMesh()->SetRelativeLocation(FVector(0.0f, 0.0f, -96.0f));
 	GetMesh()->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
 	static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> IdleAnimationAsset(TEXT("/Game/ParagonAurora/Characters/Heroes/Aurora/Animations/Idle.Idle"));
@@ -136,9 +145,10 @@ void ATPSCharacter::Tick(float DeltaTime)
   CancelMelee();
  }
  SkillComponent->UpdateSkill(DeltaTime);
+ Parry->Update(DeltaTime);
  const bool bSprintMoving = bIsSprinting && !bMeleeAttacking && !bChargingHeavy && !bIsDodging
   && GetCharacterMovement()->IsMovingOnGround() && GetVelocity().SizeSquared2D() > 1.f;
- StaminaComponent->Update(DeltaTime, bSprintMoving, bIsSprinting || bMeleeAttacking || bChargingHeavy || bIsDodging, IsDead());
+ StaminaComponent->Update(DeltaTime, bSprintMoving, bIsSprinting || bMeleeAttacking || bChargingHeavy || bIsDodging || DuelLocked(), IsDead());
  if (bIsSprinting && StaminaComponent->GetCurrent() <= 0.f) StopSprint();
 
 	UpdateCamera(DeltaTime);
@@ -210,6 +220,7 @@ void ATPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Canceled, this, &ATPSCharacter::StopHeavyCharge);
 	EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Canceled, this, &ATPSCharacter::StopFire);
 	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Canceled, this, &ATPSCharacter::StopSprint);
+	EnhancedInputComponent->BindAction(ParryAction, ETriggerEvent::Started, this, &ATPSCharacter::StartParry);
 	EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &ATPSCharacter::StartFire);
 	EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Completed, this, &ATPSCharacter::StopFire);
 	EnhancedInputComponent->BindAction(FireModeAction, ETriggerEvent::Started, this, &ATPSCharacter::ToggleFireMode);
@@ -219,6 +230,7 @@ void ATPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 
 void ATPSCharacter::Move(const FInputActionValue& Value)
 {
+	if (DuelLocked()) return;
 	const FVector2D MovementVector = Value.Get<FVector2D>();
 
 	if (!bCombatActive || IsDead() || SkillComponent->IsCasting() || !Controller || MovementVector.IsNearlyZero())
@@ -234,7 +246,7 @@ void ATPSCharacter::Move(const FInputActionValue& Value)
 
 	CachedMoveDirection = (ForwardDirection * MovementVector.Y + RightDirection * MovementVector.X).GetSafeNormal();
 
-	if (bIsDodging || (bMeleeAttacking && !bHeavyAttack))
+	if (bIsDodging || (bMeleeAttacking && !bHeavyAttack && !bArcher))
 	{
 		return;
 	}
@@ -250,6 +262,7 @@ void ATPSCharacter::StopMove(const FInputActionValue& Value)
 
 void ATPSCharacter::Look(const FInputActionValue& Value)
 {
+	if (Parry->GetAction()==EDuelAction::Finisher) return;
 	const FVector2D LookAxisVector = Value.Get<FVector2D>();
 
 	if (!bCombatActive || IsDead() || !Controller || LookAxisVector.IsNearlyZero())
@@ -263,6 +276,7 @@ void ATPSCharacter::Look(const FInputActionValue& Value)
 
 void ATPSCharacter::Dodge()
 {
+	if (DuelLocked()) return;
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	if (!bCombatActive || SkillComponent->IsCasting() || !bCanDodge || bIsDodging || !Movement || !Movement->IsMovingOnGround()
 		|| (HealthComponent && HealthComponent->IsDead()))
@@ -291,12 +305,14 @@ void ATPSCharacter::Dodge()
 
 	const FVector LocalDodge = GetActorQuat().UnrotateVector(DodgeDirection);
 	const int32 Octant = (FMath::RoundToInt(LocalDodge.Rotation().Yaw / 45.f) + 8) % 8;
-	UAnimSequenceBase* DodgeClip = DirectionalDodges.IsValidIndex(Octant) ? DirectionalDodges[Octant].Get() : nullptr;
+	UAnimSequenceBase* DodgeClip = !bArcher && DirectionalDodges.IsValidIndex(Octant) ? DirectionalDodges[Octant].Get() : nullptr;
 	ConsumeMovementInputVector();
 	Movement->StopMovementImmediately();
 	Movement->GroundFriction = 0.0f;
 	Movement->BrakingDecelerationWalking = 0.0f;
 	Movement->Velocity = DodgeDirection * DodgeSpeed;
+	if (auto* Mode=GetWorld()->GetAuthGameMode<ARPGWorldGameMode>(); Mode && Mode->Passage())
+		Mode->Passage()->OnRoll(this,DodgeDirection);
 	Movement->bOrientRotationToMovement = false;
 
 	if (HealthComponent)
@@ -323,6 +339,7 @@ void ATPSCharacter::Dodge()
 
 void ATPSCharacter::StartSprint()
 {
+	if (DuelLocked()) return;
 	if (!bCombatActive || IsDead() || SkillComponent->IsCasting() || StaminaComponent->GetCurrent() <= 0.f) return;
 	bIsSprinting = true;
 	UpdateMeleeMovement();
@@ -381,8 +398,35 @@ void ATPSCharacter::ResolveSingleAimClick()
 	}
 }
 
+bool ATPSCharacter::DuelLocked() const
+{
+	return Parry->Busy();
+}
+
+void ATPSCharacter::StartParry()
+{
+	if (auto* Mode=GetWorld()->GetAuthGameMode<ARPGWorldGameMode>()) Parry->Start(Mode->GetDuelBoss());
+}
+
+void ATPSCharacter::DuelHit(ADuelBoss* Boss, float Power, bool bFinisher)
+{
+	if (!HasAuthority() || !Boss->Fighting(this)) return;
+	const float Attack=GetProgression() ? GetProgression()->AttackPower() : LightAttackDamage;
+	TGuardValue<bool> SendingFinisher(bApplyingFinisher,bFinisher);
+	TGuardValue<bool> Contact(bMeleeContact,true);
+	TGuardValue<bool> Feedback(bImpactPlayed,true);
+	const float Applied=Boss->HealthComponent->TakeDamage(Attack*Power,Controller,this);
+	if (Applied<=0.f) return;
+	CameraImpulse=bFinisher ? 1.45f : .85f;
+	ImpactTime=GetWorld()->GetTimeSeconds();
+	if (!bFinisher) Boss->RegisterHit(EStaggerHit::Counter);
+}
+
 void ATPSCharacter::StartFire()
 {
+	if (Parry->HandleClick()) return;
+	if (auto* Mode=GetWorld()->GetAuthGameMode<ARPGWorldGameMode>())
+		if (Finisher->Start(Mode->GetDuelBoss())) return;
 	if (IsInSafeArea()) return;
 	if (!bCombatActive || IsDead() || bIsDodging || SkillComponent->IsCasting()) return;
 	if (GetProgression()) GetProgression()->MarkCombat();
@@ -401,6 +445,7 @@ void ATPSCharacter::StopFire()
 
 void ATPSCharacter::StartHeavyCharge()
 {
+	if (DuelLocked()) return;
 	if (IsInSafeArea()) return;
 	if (!bCombatActive || IsDead() || SkillComponent->IsCasting() || bIsDodging || bHeavyHeld || !GetCharacterMovement()->IsMovingOnGround() || !StaminaComponent->CanSpend(StaminaComponent->HeavyCost)) return;
 	if (GetProgression()) GetProgression()->MarkCombat();
@@ -411,7 +456,7 @@ void ATPSCharacter::StartHeavyCharge()
 	GetWorldTimerManager().ClearTimer(AnimationTimerHandle);
 	bPlayingActionAnimation = true;
 	if (auto* Animation = Cast<UTPSLayeredAnimInstance>(GetMesh()->GetAnimInstance()))
-		Animation->PlaySequence(ChargeAnimation, true);
+		Animation->PlaySequence(ChargeAnimation, !bArcher, bArcher ? ChargeAnimation->GetPlayLength() / HeavyChargeTime : 1.f);
 	UpdateMeleeMovement();
 }
 
@@ -427,6 +472,7 @@ void ATPSCharacter::StopHeavyCharge()
 
 void ATPSCharacter::BeginMeleeAttack(bool bHeavy, int32 Step)
 {
+	if (DuelLocked()) return;
 	if (IsInSafeArea()) { StopHeavyCharge(); return; }
 	if (!bCombatActive || IsDead() || bIsDodging || SkillComponent->IsCasting()) return;
 	UAnimSequenceBase* Animation = bHeavy ? HeavyAttackAnimation.Get()
@@ -439,12 +485,13 @@ void ATPSCharacter::BeginMeleeAttack(bool bHeavy, int32 Step)
 	bImpactPlayed = false;
 	HitStop = 0.f;
 	bHeavyAttack = bHeavy;
+	bCheckedEmber = false;
 	ComboIndex = Step;
 	AttackElapsed = 0.0f;
 	AttackDuration = Animation->GetPlayLength() / FMath::Max(0.1f, AttackPlayRate);
 	HitActors.Reset();
 	AttackFacingYaw = Controller ? Controller->GetControlRotation().Yaw : GetActorRotation().Yaw;
-	if (!bHeavy)
+	if (!bHeavy && !bArcher)
 	{
 		ConsumeMovementInputVector();
 		GetCharacterMovement()->StopMovementImmediately();
@@ -455,6 +502,7 @@ void ATPSCharacter::BeginMeleeAttack(bool bHeavy, int32 Step)
 
 void ATPSCharacter::UpdateMelee(float DeltaTime)
 {
+	if (DuelLocked()) return;
 	if (!bCombatActive || IsDead() || bIsDodging || SkillComponent->IsCasting()) return;
 	if (bChargingHeavy)
 	{
@@ -474,6 +522,7 @@ void ATPSCharacter::UpdateMelee(float DeltaTime)
 		DeltaTime -= Held;
 		HitStop -= Held;
 		if (DeltaTime <= 0) return;
+		if (bArcher && Controller) AttackFacingYaw = Controller->GetControlRotation().Yaw;
 		const float TurnLeft = AttackDuration * .25f - AttackElapsed;
 		if (TurnLeft > 0.f)
 		{
@@ -486,7 +535,8 @@ void ATPSCharacter::UpdateMelee(float DeltaTime)
 		// Intersect the animation's contact window, including frames that skip over it.
 		if (AttackElapsed >= AttackDuration * 0.25f && PreviousElapsed <= AttackDuration * 0.65f)
 		{
-			TraceMeleeHit();
+			if (!bArcher) TraceMeleeHit();
+			else if (PreviousElapsed < AttackDuration * .25f) ShootArrow();
 		}
 		// Damage can synchronously end combat (the final enemy in a wave).
 		if (!bCombatActive || IsDead() || !bMeleeAttacking) return;
@@ -517,6 +567,13 @@ void ATPSCharacter::TraceMeleeHit()
 {
 	const FVector Start = GetActorLocation();
 	const FVector End = Start + GetActorForwardVector() * (MeleeReach - MeleeRadius);
+	if (bHeavyAttack)
+		if (auto* Mode=GetWorld()->GetAuthGameMode<ARPGWorldGameMode>(); Mode && Mode->Passage())
+			Mode->Passage()->OnHeavyContact(this, End, MeleeRadius);
+	// Finish the direct hits before applying the secondary damage.
+	AEnemyCharacter* Primary = nullptr;
+	FVector Center = FVector::ZeroVector;
+	float BurstDamage = 0;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(AuroraMelee), false, this);
 	TArray<FHitResult> Hits;
 	GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity,
@@ -534,17 +591,74 @@ void ATPSCharacter::TraceMeleeHit()
 		const float Attack = GetProgression() ? GetProgression()->GetStat(ERPGStat::Melee) : LightAttackDamage;
         const float Damage = Attack * (bHeavyAttack ? 3.4f : (ComboIndex == 2 ? 1.4f : 1.0f));
 		TGuardValue<bool> MeleeScope(bMeleeContact, true);
+		const float Before=Enemy->HealthComponent->GetCurrentHealth();
 		UGameplayStatics::ApplyDamage(Enemy, Damage, Controller, this, UDamageType::StaticClass());
+		if ((bHeavyAttack || ComboIndex==2) && Enemy->HealthComponent->GetCurrentHealth()<Before)
+		{
+			if (auto* Boss=Cast<ADuelBoss>(Enemy))
+				Boss->RegisterHit(bHeavyAttack ? EStaggerHit::Heavy : EStaggerHit::ComboEnd);
+			if (bHeavyAttack && !bCheckedEmber)
+			{
+				bCheckedEmber = true;
+				Primary = Enemy;
+				Center = Hit.bStartPenetrating ? Start + ToEnemy : FVector(Hit.ImpactPoint);
+				BurstDamage = Attack;
+			}
+		}
 		if (!bCombatActive || IsDead()) return;
+	}
+	if (Primary) TryEmberBurst(Center, Primary, BurstDamage);
+}
+
+void ATPSCharacter::TryEmberBurst(const FVector& Center, AEnemyCharacter* Primary, float Attack)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	auto* Progression = GetProgression();
+	if (!HasAuthority() || Now < EmberReady || !Progression || IsInSafeArea()
+		|| !Progression->HasSpecial(ERPGSpecialOption::EmberBurst)) return;
+	EmberReady = Now + 5.0;
+	Progression->Notify(TEXT("화염 폭발  ·  반경 3m"), ERPGGrade::Epic);
+	if (EmberEffect && GetNetMode() != NM_DedicatedServer)
+		UGameplayStatics::SpawnEmitterAtLocation(this, EmberEffect, Center, FRotator::ZeroRotator, FVector(1.f));
+
+	constexpr float Radius = 300.f;
+	TArray<FHitResult> Hits;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(EmberBurst), false, this);
+	GetWorld()->SweepMultiByObjectType(Hits, Center, Center, FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeSphere(Radius), Query);
+	TSet<AEnemyCharacter*> Seen;
+	Query.AddIgnoredActor(Primary);
+	for (const auto& Hit : Hits)
+	{
+		auto* Enemy = Cast<AEnemyCharacter>(Hit.GetActor());
+		if (!Enemy || Seen.Contains(Enemy) || Enemy->HealthComponent->IsDead()
+			|| Enemy->HealthComponent->IsInvulnerable() || Enemy->IsReturningHome()) continue;
+		Seen.Add(Enemy);
+		if (Enemy != Primary)
+		{
+			const FVector Target = Enemy->GetActorLocation();
+			if (FVector::DistSquared(Center, Target) > FMath::Square(Radius)) continue;
+			FCollisionQueryParams Sight(Query);
+			Sight.AddIgnoredActor(Enemy);
+			if (GetWorld()->LineTraceTestByChannel(Center, Target, ECC_Visibility, Sight)) continue;
+		}
+		UGameplayStatics::ApplyDamage(Enemy, Attack, Controller, this, UDamageType::StaticClass());
+		if (!bCombatActive || IsDead()) break;
 	}
 }
 
 void ATPSCharacter::UpdateMeleeMovement()
 {
 	if (IsDead() || !bCombatActive || bIsDodging) return;
+	if (DuelLocked())
+	{
+		GetCharacterMovement()->bOrientRotationToMovement=false;
+		GetCharacterMovement()->MaxWalkSpeed=0;
+		return;
+	}
 	GetCharacterMovement()->bOrientRotationToMovement = !bMeleeAttacking && !bChargingHeavy;
-	GetCharacterMovement()->MaxWalkSpeed = bMeleeAttacking && !bHeavyAttack ? 0.0f
-		: (bChargingHeavy || IsHeavyAttacking() ? WalkSpeed * 0.35f : bIsAiming ? AimWalkSpeed : (bIsSprinting ? SprintSpeed : WalkSpeed)) * EquipmentMovementMultiplier();
+	GetCharacterMovement()->MaxWalkSpeed = bMeleeAttacking && !bHeavyAttack && !bArcher ? 0.0f
+		: (bChargingHeavy || IsHeavyAttacking() || (bArcher && bMeleeAttacking) ? WalkSpeed * 0.35f : bIsAiming ? AimWalkSpeed : (bIsSprinting ? SprintSpeed : WalkSpeed)) * EquipmentMovementMultiplier();
 }
 
 void ATPSCharacter::CancelMelee()
@@ -617,6 +731,7 @@ void ATPSCharacter::HandleDeath(
 	AController* InstigatedBy,
 	AActor* DamageCauser)
 {
+	Parry->Reset();
 	SkillComponent->ClearPersistentEffects();
 	EndPerfectDodge();
 	SkillComponent->CancelSkill();
@@ -681,6 +796,7 @@ void ATPSCharacter::HandleWeaponReloaded()
 
 void ATPSCharacter::Jump()
 {
+	if (DuelLocked()) return;
 	if (!bCombatActive || IsDead() || SkillComponent->IsCasting())
 	{
 		return;
@@ -696,6 +812,7 @@ bool ATPSCharacter::IsDead() const
 
 void ATPSCharacter::HandleCombatEnded()
 {
+	Parry->Reset();
 	SkillComponent->ClearPersistentEffects();
 	EndPerfectDodge();
  SkillComponent->CancelSkill();
@@ -828,6 +945,9 @@ void ATPSCharacter::ConfigureDefaultInput()
 
 	DefaultMappingContext->MapKey(MoveAction, EKeys::D);
 	DefaultMappingContext->MapKey(LookAction, EKeys::Mouse2D);
+	ParryAction = CreateDefaultSubobject<UInputAction>(TEXT("IA_Parry"));
+	ParryAction->ValueType = EInputActionValueType::Boolean;
+	DefaultMappingContext->MapKey(ParryAction, EKeys::E);
 	DefaultMappingContext->MapKey(DodgeAction, EKeys::SpaceBar);
 	DefaultMappingContext->MapKey(SprintAction, EKeys::LeftShift);
 	DefaultMappingContext->MapKey(AimAction, EKeys::RightMouseButton);
@@ -842,8 +962,10 @@ void ATPSCharacter::UpdateCamera(float DeltaTime)
 		return;
 	}
 
-	const float TargetArmLength = bIsScoped ? 0.0f : CameraArmLength;
-	const FVector TargetOffset = bIsScoped ? ScopeCameraOffset : ShoulderOffset;
+	const auto* Dungeon=GetWorld()->GetAuthGameMode<ARPGDungeonMode>();
+	const bool BossRoom=Dungeon && Dungeon->InCombat() && Dungeon->GetDuelBoss();
+	const float TargetArmLength = bIsScoped ? 0.0f : CameraArmLength+(BossRoom ? 155.f : 0.f);
+	const FVector TargetOffset = bIsScoped ? ScopeCameraOffset : ShoulderOffset+FVector(0,0,BossRoom ? 58 : 0);
 	const float TargetFOV = bIsScoped ? ScopeFOV : (bIsAiming ? AimFOV : DefaultFOV);
 
 	CameraBoom->TargetArmLength = FMath::FInterpTo(
@@ -1020,7 +1142,7 @@ void ATPSCharacter::RestoreLocomotionAnimation()
 
 void ATPSCharacter::UpdateLocomotionAnimation()
 {
-	if (bPlayingActionAnimation || IsDead())
+	if (DuelLocked() || bPlayingActionAnimation || IsDead())
 	{
 		return;
 	}
@@ -1167,8 +1289,10 @@ void ATPSCharacter::ApplyProgression()
 {
  if (URPGProgressionComponent* Progression = GetProgression())
  {
+  const bool bSwapping = IsArcher() != Progression->GetProfileView().bArcher;
+  ApplyClass(Progression->GetProfileView().bArcher);
   UpdateMeleeMovement();
-  HealthComponent->SetMaxHealth(Progression->GetStat(ERPGStat::Health));
+  HealthComponent->SetMaxHealth(Progression->GetStat(ERPGStat::Health), bSwapping);
   StaminaComponent->SetMaximum(Progression->GetStat(ERPGStat::Stamina), IsDead());
  }
 }
@@ -1190,7 +1314,7 @@ void ATPSCharacter::PrepareForStatsMenu()
 
 bool ATPSCharacter::CanStartSkill() const
 {
- return !IsInSafeArea() && bCombatActive && !IsDead() && !bMeleeAttacking && !bChargingHeavy && !bIsDodging
+ return !DuelLocked() && !IsInSafeArea() && bCombatActive && !IsDead() && !bMeleeAttacking && !bChargingHeavy && !bIsDodging
   && !SkillComponent->IsCasting() && GetCharacterMovement()->IsMovingOnGround();
 }
 

@@ -5,7 +5,7 @@
 #include "RPGTownNPC.generated.h"
 
 UENUM(BlueprintType)
-enum class ERPGTownRole : uint8 { Merchant, Alchemist, Ranger };
+enum class ERPGTownRole : uint8 { Merchant, Alchemist, Ranger, Apothecary };
 
 UCLASS()
 class UNREALTPS_API ARPGTownNPC : public AActor, public IRPGInteractable

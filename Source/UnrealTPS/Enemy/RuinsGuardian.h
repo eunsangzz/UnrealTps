@@ -1,37 +1,45 @@
 #pragma once
 #include "CoreMinimal.h"
-#include "EnemyCharacter.h"
+#include "DuelBoss.h"
 #include "RuinsGuardian.generated.h"
 
-UENUM()
-enum class EGuardianPhase : uint8 { Dormant, Approach, Windup, Charge, Recovery, Dead, ComboLink, Leap };
 UENUM()
 enum class EGuardianAttack : uint8 { Slam, Charge, Shockwave, LeapSlam };
 
 UCLASS()
-class UNREALTPS_API ARuinsGuardian : public AEnemyCharacter
+class UNREALTPS_API ARuinsGuardian : public ADuelBoss
 {
 	GENERATED_BODY()
 public:
 	ARuinsGuardian();
 	virtual void Tick(float DeltaSeconds) override;
-	virtual void ApplyFreeze(float Duration) override;
-	virtual void ApplySlow(float Fraction, float Duration) override;
 	virtual void GrantDeathRewards(AController* InstigatedBy) override;
 	void Activate(class ATPSCharacter* Player);
+	bool CanParry() const override;
+	void SampleFinisher(float Time) override;
+	bool DeferStagger() const override { return bLeapInFlight; }
+	FString DisplayTitle() const override;
 	void AbortEncounter();
-	EGuardianPhase GetPhase() const { return Phase; }
 	EGuardianAttack GetAttack() const { return Attack; }
-	bool IsEnraged() const;
+	bool IsEnraged() const override;
 	bool GrantedFirstReward() const { return bFirstReward; }
-	FString GetPatternText() const;
-	float GetWarningProgress() const;
-	bool IsAimLocked() const;
+	FString GetPatternText() const override;
+	float GetWarningProgress() const override;
+	bool IsAimLocked() const override;
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 private:
 	friend class FGuardianMechanicsTest;
+	friend class FGuardianDuelTest;
+	friend class FGuardianDuelView;
+	void InterruptPattern(EGuardianPhase Next) override;
+	void DuelMotion() override;
+	UPROPERTY(EditDefaultsOnly, Category="Duel") TObjectPtr<UAnimSequenceBase> Recoil;
+	UPROPERTY(EditDefaultsOnly, Category="Duel") TObjectPtr<UAnimSequenceBase> BraceHit;
+	UPROPERTY(EditDefaultsOnly, Category="Duel") TObjectPtr<UAnimSequenceBase> Collapse;
+	UPROPERTY(EditDefaultsOnly, Category="Duel") TObjectPtr<UAnimSequenceBase> Kneel;
+	UPROPERTY(EditDefaultsOnly, Category="Duel") TObjectPtr<UAnimSequenceBase> Rise;
 	friend class FGuardianCombatProbe;
 	friend class FGuardianVisualStep;
 	friend class FGuardianLeapTest;
@@ -41,7 +49,7 @@ private:
 	void ResetLeap(bool ReturnToStart);
 	FVector LeapPosition(float Alpha) const;
 	void BeginAttack(EGuardianAttack NextAttack);
-	void BeginObservation();
+	void BeginObservation() override;
 	void ObservePlayer(float DeltaTime);
 	EGuardianAttack SelectAttack(float Distance) const;
 	void BeginComboStrike();
@@ -73,14 +81,11 @@ private:
 	UPROPERTY() TObjectPtr<class UParticleSystem> ImpactFX;
 	UPROPERTY() TObjectPtr<class USoundBase> ImpactSound;
 	UPROPERTY() TObjectPtr<class UAnimSequenceBase> ShockAnimation;
-	TWeakObjectPtr<class ATPSCharacter> Target;
 	TArray<TWeakObjectPtr<class UParticleSystemComponent>> LiveEffects;
 	TArray<TWeakObjectPtr<class UAudioComponent>> LiveSounds;
-	EGuardianPhase Phase = EGuardianPhase::Dormant;
 	EGuardianAttack Attack = EGuardianAttack::Slam;
 	FVector AttackOrigin = FVector::ZeroVector;
 	FVector AttackDirection = FVector::ForwardVector;
-	float PhaseTime = 0;
 	float WarningDuration = 0;
 	float ChargeRemaining = 0;
 	float ChargeReach = 0;
@@ -99,7 +104,6 @@ private:
 	int32 PatternCount = 0;
 	bool bHitThisAttack = false;
 	bool bFirstReward = false;
-	double FreezeImmuneUntil = 0;
 	float LeapCooldown = 0.f;
 	FVector LeapStart = FVector::ZeroVector;
 	FVector LeapLanding = FVector::ZeroVector;

@@ -98,7 +98,7 @@ void URPGStatWidget::Refresh()
 {
 	if (!Progression || !Summary) return;
 	const FRPGProfile P = Progression->GetProfile();
-	Summary->SetText(FText::FromString(FString::Printf(TEXT("캐릭터   ·   Lv. %d\n스탯 포인트 %d     스킬 포인트 %d     골드 %lld\n방어력 %.0f     이동 속도 +%.1f%%"), P.Level, P.StatPoints, P.SkillPoints, P.Gold, Progression->GetEquipmentBonus(ERPGEquipmentSlot::Armor), Progression->GetEquipmentBonus(ERPGEquipmentSlot::Boots)*100)));
+	Summary->SetText(FText::FromString(FString::Printf(TEXT("%s   ·   Lv. %d\n스탯 포인트 %d     스킬 포인트 %d     골드 %lld\n방어력 %.0f     이동 속도 +%.1f%%"), P.bArcher ? TEXT("궁수") : TEXT("검사"), P.Level, P.StatPoints, P.SkillPoints, P.Gold, Progression->GetEquipmentBonus(ERPGEquipmentSlot::Armor), Progression->GetEquipmentBonus(ERPGEquipmentSlot::Boots)*100)));
 	const TCHAR* Names[] = {TEXT("최대 체력"), TEXT("근접 공격력"), TEXT("원거리 공격력"), TEXT("최대 스태미나")};
 	for (int32 I = 0; I < Values.Num(); ++I)
 	{

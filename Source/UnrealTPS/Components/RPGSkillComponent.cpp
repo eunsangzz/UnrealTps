@@ -3,6 +3,7 @@
 #include "../Enemy/EnemyCharacter.h"
 #include "../RPG/RPGProgressionComponent.h"
 #include "HealthComponent.h"
+#include "../Character/SparrowArrow.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/StaticMesh.h"
@@ -36,14 +37,33 @@ URPGSkillComponent::URPGSkillComponent()
 	IceMaterial = Ice.Object;
 	ShellMesh = Sphere.Object;
 	FloorMesh = Plane.Object;
+	RainEffect = ConstructorHelpers::FObjectFinder<UParticleSystem>(
+		TEXT("/Game/ParagonSparrow/FX/Particles/Sparrow/Skins/Rogue/P_RainofArrows")).Object;
+	BlastEffect = ConstructorHelpers::FObjectFinder<UParticleSystem>(
+		TEXT("/Game/ParagonSparrow/FX/Particles/Sparrow/Skins/Rogue/P_Sparrow_UltHitWorld")).Object;
 }
 
 const URPGSkillData* URPGSkillComponent::GetSkillData() const { return SkillData ? SkillData.Get() : GetDefault<URPGSkillData>(); }
 float URPGSkillComponent::GetCooldownRemaining(ERPGSkill Skill) const
 {
-	const int32 Index = static_cast<int32>(Skill);
+	const auto* Hero = Cast<ATPSCharacter>(GetOwner());
+	const int32 Index = RPGSkills::SlotOf(Hero && Hero->IsArcher(), Skill);
 	return GetWorld() && CooldownEnds.IsValidIndex(Index) ? FMath::Max(0.f, float(CooldownEnds[Index] - GetWorld()->GetTimeSeconds())) : 0.f;
 }
+bool URPGSkillComponent::ReduceActiveCooldowns(double Seconds)
+{
+	if (!GetWorld() || !GetOwner()->HasAuthority() || Seconds <= 0) return false;
+	const double Now = GetWorld()->GetTimeSeconds();
+	bool bReduced = false;
+	for (double& End : CooldownEnds)
+	{
+		if (End <= Now) continue;
+		End = FMath::Max(Now, End - Seconds);
+		bReduced = true;
+	}
+	return bReduced;
+}
+
 float URPGSkillComponent::GetNoticeRemaining() const { return GetWorld() ? FMath::Max(0.f, float(NoticeEnds - GetWorld()->GetTimeSeconds())) : 0.f; }
 bool URPGSkillComponent::Reject(const FString& Reason)
 {
@@ -56,8 +76,8 @@ bool URPGSkillComponent::TryActivateSlot(int32 Slot)
 {
 	ATPSCharacter* Player = Cast<ATPSCharacter>(GetOwner());
 	if (!Player || !Player->HasAuthority() || !GetWorld() || UGameplayStatics::IsGamePaused(this)) return false;
-	if (Slot < 0 || Slot >= int32(ERPGSkill::Count)) return Reject(TEXT("비어 있는 스킬 슬롯입니다."));
-	const ERPGSkill Skill = static_cast<ERPGSkill>(Slot);
+	const ERPGSkill Skill = RPGSkills::ForSlot(Player->IsArcher(), Slot);
+	if (Skill == ERPGSkill::Count) return Reject(TEXT("비어 있는 스킬 슬롯입니다."));
 	URPGProgressionComponent* Growth = Player->GetProgression();
 	const int32 Rank = Growth ? Growth->GetSkillRank(Skill) : 0;
 	if (Rank == 0) return Reject(TEXT("K 스킬 메뉴에서 먼저 습득하세요."));
@@ -72,7 +92,7 @@ bool URPGSkillComponent::TryActivateSlot(int32 Slot)
 	ActiveSkill = Skill;
 	Range = FMath::Max(1.f, Definition->Range);
 	Duration = FMath::Max(0.1f, Definition->CastDuration);
-	Damage = Growth->GetStat(ERPGStat::Melee) * Definition->GetDamageMultiplier(Rank);
+	Damage = Growth->AttackPower() * Definition->GetDamageMultiplier(Rank);
 	Elapsed = 0;
 	bCasting = true;
 	bReleased = false;
@@ -89,6 +109,13 @@ bool URPGSkillComponent::TryActivateSlot(int32 Slot)
 	UAnimSequenceBase* Animation = Skill == ERPGSkill::IceDash ? DashAnimation.Get() : NovaAnimation.Get();
 	if (Skill == ERPGSkill::IceBarrier) Animation = BarrierAnimation;
 	if (Skill == ERPGSkill::EternalWinter) Animation = WinterAnimation;
+	if (Player->IsArcher())
+	{
+		const auto& Clips = Player->ArcherClips();
+		Animation = Skill == ERPGSkill::ArrowRain ? Clips.Volley.Get()
+			: Skill == ERPGSkill::PiercingShot ? Clips.Release.Get()
+			: Clips.Shots[Skill == ERPGSkill::MultiShot ? 1 : 0].Get();
+	}
 	if (Animation) Player->PlayCharacterAnimation(Animation, false, FMath::Clamp(Animation->GetPlayLength() / Duration, 1.f, 3.f));
 	if (Skill == ERPGSkill::IceDash && DashEffect)
 		ActiveEffect = UGameplayStatics::SpawnEmitterAttached(DashEffect, Player->GetMesh(), NAME_None, FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::KeepRelativeOffset, true);
@@ -97,7 +124,7 @@ bool URPGSkillComponent::TryActivateSlot(int32 Slot)
 
 void URPGSkillComponent::UpdateSkill(float DeltaTime)
 {
-	if (DeltaTime <= 0 || (!bCasting && Shield <= 0 && !IsWinterActive())) return;
+	if (DeltaTime <= 0 || (!bCasting && Shield <= 0 && !IsWinterActive() && !RainLeft)) return;
 	ATPSCharacter* Player = Cast<ATPSCharacter>(GetOwner());
 	if (!Player || Player->IsDead() || !Player->bCombatActive || Player->IsInSafeArea())
 	{
@@ -112,6 +139,7 @@ void URPGSkillComponent::UpdateSkill(float DeltaTime)
 		ShieldMaterial->SetVectorParameterValue(TEXT("Origin"),FLinearColor(Pos.X,Pos.Y,Pos.Z));
 	}
 	if (IsWinterActive()) UpdateWinter(DeltaTime);
+	if (RainLeft) UpdateRain(DeltaTime);
 	if (!bCasting) return;
 	const float StepTime = FMath::Min(DeltaTime, Duration - Elapsed);
 	Elapsed += StepTime;
@@ -129,7 +157,11 @@ void URPGSkillComponent::UpdateSkill(float DeltaTime)
 		bReleased = true;
 		const FVector Center = Player->GetActorLocation();
 		const FVector Ground = Center - FVector(0,0,85);
-		if (ActiveSkill == ERPGSkill::IceBarrier)
+		if (Player->IsArcher())
+		{
+			ReleaseArcherSkill(Player);
+		}
+		else if (ActiveSkill == ERPGSkill::IceBarrier)
 		{
 			EndBarrier();
 			const int32 Rank = Player->GetProgression()->GetSkillRank(ActiveSkill);
@@ -209,6 +241,79 @@ void URPGSkillComponent::ClearPersistentEffects()
 {
 	EndBarrier();
 	EndStorm();
+	EndRain();
+}
+
+void URPGSkillComponent::OnClassChanged()
+{
+	CancelSkill();
+	ClearPersistentEffects();
+	Swap(CooldownEnds, InactiveCooldowns);
+	LastNotice.Reset();
+	NoticeEnds = 0;
+}
+
+void URPGSkillComponent::ReleaseArcherSkill(ATPSCharacter* Player)
+{
+	if (!Player->GetController()) return;
+	const FVector Start = Player->GetActorLocation() + FVector(0,0,40);
+	const FVector Target = ASparrowArrow::AimPoint(Player, Start, Range);
+	if (Target.Equals(Start)) return;
+	if (ActiveSkill == ERPGSkill::ArrowRain)
+	{
+		EndRain();
+		RainCenter = Target;
+		FHitResult Floor;
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(SparrowRain), false, Player);
+		if (GetWorld()->LineTraceSingleByObjectType(Floor, Target + FVector(0,0,15), Target - FVector(0,0,800), FCollisionObjectQueryParams(ECC_WorldStatic), Query))
+			RainCenter.Z = Floor.ImpactPoint.Z + 80;
+		RainDamage = Damage;
+		RainLeft = URPGSkillData::RainPulses;
+		RainDelay = 0;
+		if (RainEffect && GetNetMode() != NM_DedicatedServer)
+			RainVisual = UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), RainEffect, RainCenter-FVector(0,0,80),
+				FRotator::ZeroRotator, FVector(1.f), false);
+		UpdateRain(Elapsed - Duration * .35f);
+		return;
+	}
+
+	const int32 Spread = ActiveSkill == ERPGSkill::MultiShot ? 2 : 0;
+	for (int32 I = -Spread; I <= Spread; ++I)
+	{
+		FActorSpawnParameters Spawn;
+		Spawn.Owner = Player;
+		Spawn.Instigator = Player;
+		FRotator Aim = (Target-Start).Rotation();
+		Aim.Yaw += 8.f * I;
+		if (auto* Arrow = GetWorld()->SpawnActor<ASparrowArrow>(Start, Aim, Spawn))
+			Arrow->LaunchSkill(ActiveSkill, Damage, Range);
+	}
+}
+
+void URPGSkillComponent::EndRain()
+{
+	RainLeft = 0;
+	if (IsValid(RainVisual)) RainVisual->DestroyComponent();
+	RainVisual = nullptr;
+}
+
+void URPGSkillComponent::UpdateRain(float Step)
+{
+	RainDelay -= Step;
+	while (RainLeft && RainDelay <= KINDA_SMALL_NUMBER)
+	{
+		--RainLeft;
+		RainDelay += URPGSkillData::RainInterval;
+		HitEnemies(RainCenter, RainCenter, URPGSkillData::RainRadius, ERPGSkill::ArrowRain, RainDamage);
+	}
+	if (!RainLeft) EndRain();
+}
+
+void URPGSkillComponent::ArrowBlast(FVector Center, float Amount)
+{
+	if (BlastEffect && GetNetMode() != NM_DedicatedServer)
+		UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), BlastEffect, Center, FRotator::ZeroRotator, FVector(1.3f));
+	HitEnemies(Center, Center, URPGSkillData::BlastRadius, ERPGSkill::ExplosiveArrow, Amount);
 }
 
 void URPGSkillComponent::UpdateWinter(float Step)
@@ -247,7 +352,7 @@ void URPGSkillComponent::HitEnemies(const FVector& Start, const FVector& End, fl
 		// Status first: death cleanup must always win over a status applied by a lethal skill.
 		if (Source == ERPGSkill::FrostNova || (Source == ERPGSkill::EternalWinter && !WinterLeft))
 			Enemy->ApplyFreeze(GetSkillData()->FreezeDuration);
-		else
+		else if (Source == ERPGSkill::IceBarrier || Source == ERPGSkill::IceDash || Source == ERPGSkill::EternalWinter)
 			Enemy->ApplySlow(GetSkillData()->SlowFraction, GetSkillData()->SlowDuration);
 		if (Amount > 0) UGameplayStatics::ApplyDamage(Enemy, Amount, Player->GetController(), Player, nullptr);
 		if (Player->IsDead() || !Player->bCombatActive) break;
